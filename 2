@@ -1488,9 +1488,17 @@ local function updateCharacterSkeleton(char, lines, headCircle, headStroke, colo
 		if headPart and headPart:IsA("BasePart") then
 			local headScreen, onScreen = Camera:WorldToViewportPoint(headPart.Position)
 			if onScreen and headScreen.Z > 0 then
-				local radiusWorld = math.max(headPart.Size.Y, headPart.Size.X) * 0.55
-				local topSample = Camera:WorldToViewportPoint(headPart.Position + Camera.CFrame.UpVector * radiusWorld)
-				local pixelRadius = math.clamp(math.abs(topSample.Y - headScreen.Y), 5, 65)
+				local headRadius3D = math.max(headPart.Size.X, headPart.Size.Y, headPart.Size.Z) * 0.55
+
+				local camRight = Camera.CFrame.RightVector
+				local camUp = Camera.CFrame.UpVector
+				local pRight = Camera:WorldToViewportPoint(headPart.Position + camRight * headRadius3D)
+				local pUp = Camera:WorldToViewportPoint(headPart.Position + camUp * headRadius3D)
+
+				local rX = math.abs(pRight.X - headScreen.X)
+				local rY = math.abs(pUp.Y - headScreen.Y)
+				local pixelRadius = math.max(2, (rX + rY) * 0.5)
+
 				headCircle.Position = UDim2.new(0, headScreen.X, 0, headScreen.Y)
 				headCircle.Size = UDim2.new(0, pixelRadius * 2, 0, pixelRadius * 2)
 				headStroke.Color = color
