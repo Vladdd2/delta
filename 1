@@ -1,0 +1,1082 @@
+--[[
+	HvH-меню для телефонов (LocalScript)
+	Куда класть: StarterPlayer > StarterPlayerScripts
+
+	Что есть:
+	  • кнопка ☰ — открыть/закрыть меню (перетаскивается пальцем)
+	  • кнопка AIM — удерживаешь = целишься (или режим «переключатель»)
+	  • кнопка «Вернуть кнопку AIM на место» во вкладке «Аим»
+	  • пока меню открыто, кнопку AIM можно таскать пальцем (режим редактирования)
+]]
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+
+local LocalPlayer = Players.LocalPlayer
+local playerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local Camera = workspace.CurrentCamera
+workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+	Camera = workspace.CurrentCamera or Camera
+end)
+
+-- ===================== НАСТРОЙКИ ПО УМОЛЧАНИЮ =====================
+local MENU_BTN_DEFAULT = UDim2.new(1, -64, 0, 60)      -- исходное место кнопки меню
+local AIM_BTN_DEFAULT = UDim2.new(1, -130, 0.5, -35)   -- исходное место кнопки AIM
+local NPC_CONTAINER = workspace                         -- где лежат боты/боссы (например workspace.Bots)
+local NPC_SCAN_INTERVAL = 1                             -- как часто искать ботов (сек)
+
+local settings = {
+	ESP = false,
+	Skeleton = false,
+	Tracers = false,
+	Names = false,
+	Distance = false,
+	MobESP = false,
+	AimBot = false,
+	DrawFOV = false,
+	AimToggleMode = false, -- false = удержание, true = нажал/нажал
+	MoveAim = false,       -- режим перемещения кнопки AIM (работает и при закрытом меню)
+	NoFog = false,
+	FullBright = false,
+	MusicLooped = true,
+	MusicVolume = 5,
+	ESPColorIndex = 1,
+	ESPColorShift = 0,
+	MenuScale = 100, -- в процентах
+}
+
+local aimOptions = {
+	FOV = 120,
+	Smoothness = 5,
+	PartIndex = 1,
+	Parts = { "Голова", "Торс" },
+}
+
+local paletteColors = {
+	{ name = "Красный", color = Color3.fromRGB(255, 65, 65) },
+	{ name = "Коралл", color = Color3.fromRGB(255, 115, 85) },
+	{ name = "Оранжевый", color = Color3.fromRGB(255, 165, 45) },
+	{ name = "Золото", color = Color3.fromRGB(255, 215, 60) },
+	{ name = "Лайм", color = Color3.fromRGB(95, 255, 115) },
+	{ name = "Изумруд", color = Color3.fromRGB(35, 215, 155) },
+	{ name = "Циан", color = Color3.fromRGB(45, 230, 255) },
+	{ name = "Синий", color = Color3.fromRGB(75, 135, 255) },
+	{ name = "Индиго", color = Color3.fromRGB(130, 105, 255) },
+	{ name = "Фиолет", color = Color3.fromRGB(190, 95, 255) },
+	{ name = "Розовый", color = Color3.fromRGB(255, 95, 190) },
+	{ name = "Белый", color = Color3.fromRGB(245, 248, 255) },
+}
+
+-- ===================== МИР (туман / яркость) =====================
+local originalLighting = {
+	FogEnd = Lighting.FogEnd,
+	FogStart = Lighting.FogStart,
+	FogColor = Lighting.FogColor,
+	Ambient = Lighting.Ambient,
+	OutdoorAmbient = Lighting.OutdoorAmbient,
+	GlobalShadows = Lighting.GlobalShadows,
+	Brightness = Lighting.Brightness,
+	ClockTime = Lighting.ClockTime,
+}
+local initialAtmosphere = Lighting:FindFirstChildOfClass("Atmosphere")
+local originalAtmoDensity = initialAtmosphere and initialAtmosphere.Density or nil
+
+local function applyNoFog(state)
+	pcall(function()
+		local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
+		if state then
+			Lighting.FogEnd = 1000000
+			Lighting.FogStart = 999999
+			if atmo then atmo.Density = 0 end
+		else
+			Lighting.FogEnd = originalLighting.FogEnd
+			Lighting.FogStart = originalLighting.FogStart
+			Lighting.FogColor = originalLighting.FogColor
+			if atmo and originalAtmoDensity ~= nil then atmo.Density = originalAtmoDensity end
+		end
+	end)
+end
+
+local function applyFullBright(state)
+	pcall(function()
+		if state then
+			Lighting.Ambient = Color3.fromRGB(255, 255, 255)
+			Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
+			Lighting.GlobalShadows = false
+			Lighting.Brightness = 2
+			Lighting.ClockTime = 14
+		else
+			Lighting.Ambient = originalLighting.Ambient
+			Lighting.OutdoorAmbient = originalLighting.OutdoorAmbient
+			Lighting.GlobalShadows = originalLighting.GlobalShadows
+			Lighting.Brightness = originalLighting.Brightness
+			Lighting.ClockTime = originalLighting.ClockTime
+		end
+	end)
+end
+
+local function getESPColor()
+	local base = (paletteColors[settings.ESPColorIndex] or paletteColors[1]).color
+	if settings.ESPColorShift ~= 0 then
+		local h, s, v = base:ToHSV()
+		return Color3.fromHSV((h + settings.ESPColorShift / 360) % 1, math.clamp(s, 0.2, 1), math.clamp(v, 0.35, 1))
+	end
+	return base
+end
+
+-- ===================== ВСПОМОГАТЕЛЬНОЕ ДЛЯ UI =====================
+local C = {
+	bg = Color3.fromRGB(21, 22, 28),
+	bar = Color3.fromRGB(29, 31, 39),
+	btn = Color3.fromRGB(36, 40, 52),
+	text = Color3.fromRGB(225, 230, 242),
+	dim = Color3.fromRGB(165, 172, 190),
+	accent = Color3.fromRGB(68, 118, 235),
+	on = Color3.fromRGB(36, 158, 92),
+	off = Color3.fromRGB(168, 48, 56),
+	line = Color3.fromRGB(54, 59, 74),
+}
+local WHITE = Color3.new(1, 1, 1)
+
+local function addCorner(inst, r)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, r or 8)
+	c.Parent = inst
+	return c
+end
+
+local function addStroke(inst, color, th)
+	local s = Instance.new("UIStroke")
+	s.Color = color
+	s.Thickness = th or 1.2
+	s.Parent = inst
+	return s
+end
+
+local function isPress(input)
+	return input.UserInputType == Enum.UserInputType.Touch
+		or input.UserInputType == Enum.UserInputType.MouseButton1
+end
+
+local screenGui -- создаётся ниже, объявлен заранее, чтобы его видели функции выше
+
+-- Не даём кнопке/окну уехать за экран (иначе их не достать)
+local function clampToScreen(obj, scaleDiv)
+	if not screenGui then return end
+	local vs = screenGui.AbsoluteSize
+	local ap, as = obj.AbsolutePosition, obj.AbsoluteSize
+	local dx, dy = 0, 0
+	if ap.X < 0 then dx = -ap.X elseif ap.X + as.X > vs.X then dx = vs.X - (ap.X + as.X) end
+	if ap.Y < 0 then dy = -ap.Y elseif ap.Y + as.Y > vs.Y then dy = vs.Y - (ap.Y + as.Y) end
+	if dx ~= 0 or dy ~= 0 then
+		local k = scaleDiv and scaleDiv.Scale or 1
+		local p = obj.Position
+		obj.Position = UDim2.new(p.X.Scale, p.X.Offset + dx / k, p.Y.Scale, p.Y.Offset + dy / k)
+	end
+end
+
+-- Перетаскивание пальцем. canDrag — функция, разрешающая перетаскивание.
+-- onTap — короткое нажатие без движения. scaleObj — UIScale цели (если есть).
+local function makeDraggable(handle, target, canDrag, onTap, scaleObj)
+	local activeInput, startPos, startTarget, moved
+	handle.InputBegan:Connect(function(input)
+		if not isPress(input) then return end
+		if canDrag and not canDrag() then return end
+		activeInput = input
+		startPos = input.Position
+		startTarget = target.Position
+		moved = false
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if not activeInput then return end
+		local same = input == activeInput
+			or (input.UserInputType == Enum.UserInputType.MouseMovement
+				and activeInput.UserInputType == Enum.UserInputType.MouseButton1)
+		if not same then return end
+		local d = input.Position - startPos
+		if d.Magnitude > 8 then moved = true end
+		if moved then
+			local k = scaleObj and scaleObj.Scale or 1
+			target.Position = UDim2.new(
+				startTarget.X.Scale, startTarget.X.Offset + d.X / k,
+				startTarget.Y.Scale, startTarget.Y.Offset + d.Y / k
+			)
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if input == activeInput then
+			activeInput = nil
+			if moved then
+				clampToScreen(target, scaleObj)
+			elseif onTap then
+				onTap()
+			end
+		end
+	end)
+end
+
+-- ===================== ИНТЕРФЕЙС =====================
+screenGui = Instance.new("ScreenGui")
+screenGui.Name = "MobileHvHMenu"
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = true
+screenGui.DisplayOrder = 50
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = playerGui
+
+-- слой для ESP (не перехватывает касания)
+local overlay = Instance.new("Frame")
+overlay.Size = UDim2.fromScale(1, 1)
+overlay.BackgroundTransparency = 1
+overlay.ZIndex = 1
+overlay.Parent = screenGui
+
+local fovCircle = Instance.new("Frame")
+fovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+fovCircle.Position = UDim2.fromScale(0.5, 0.5)
+fovCircle.BackgroundTransparency = 1
+fovCircle.Visible = false
+addStroke(fovCircle, WHITE, 1.2)
+addCorner(fovCircle, 999)
+fovCircle.Parent = overlay
+
+-- ---- Кнопка меню ----
+local menuBtn = Instance.new("TextButton")
+menuBtn.Size = UDim2.fromOffset(48, 48)
+menuBtn.Position = MENU_BTN_DEFAULT
+menuBtn.Text = "☰"
+menuBtn.TextSize = 24
+menuBtn.TextColor3 = WHITE
+menuBtn.Font = Enum.Font.GothamBold
+menuBtn.BackgroundColor3 = C.bg
+menuBtn.BackgroundTransparency = 0.1
+menuBtn.BorderSizePixel = 0
+menuBtn.ZIndex = 30
+addCorner(menuBtn, 24)
+addStroke(menuBtn, C.accent, 2)
+menuBtn.Parent = screenGui
+
+-- ---- Кнопка AIM ----
+local aimBtn = Instance.new("TextButton")
+aimBtn.Size = UDim2.fromOffset(70, 70)
+aimBtn.Position = AIM_BTN_DEFAULT
+aimBtn.Text = "AIM"
+aimBtn.TextSize = 16
+aimBtn.TextColor3 = WHITE
+aimBtn.Font = Enum.Font.GothamBold
+aimBtn.BackgroundColor3 = C.off
+aimBtn.BackgroundTransparency = 0.25
+aimBtn.BorderSizePixel = 0
+aimBtn.Visible = false
+aimBtn.ZIndex = 30
+addCorner(aimBtn, 35)
+local aimStroke = addStroke(aimBtn, WHITE, 2)
+aimBtn.Parent = screenGui
+
+-- ---- Окно меню ----
+local frame = Instance.new("Frame")
+frame.AnchorPoint = Vector2.new(0.5, 0.5)
+frame.Position = UDim2.fromScale(0.5, 0.5)
+frame.Size = UDim2.fromOffset(340, 270)
+frame.BackgroundColor3 = C.bg
+frame.BorderSizePixel = 0
+frame.Active = true
+frame.Visible = false
+frame.ZIndex = 20
+addCorner(frame, 12)
+addStroke(frame, C.line, 1.2)
+frame.Parent = screenGui
+
+local uiScale = Instance.new("UIScale")
+uiScale.Scale = settings.MenuScale / 100
+uiScale.Parent = frame
+
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, -16, 0, 30)
+header.Active = true
+header.Position = UDim2.new(0, 8, 0, 6)
+header.BackgroundColor3 = C.bar
+header.BorderSizePixel = 0
+addCorner(header, 8)
+header.Parent = frame
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -50, 1, 0)
+title.Position = UDim2.new(0, 10, 0, 0)
+title.BackgroundTransparency = 1
+title.Text = "HvH МЕНЮ  •  тяни за панель"
+title.TextColor3 = C.text
+title.Font = Enum.Font.GothamBold
+title.TextSize = 12
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = header
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.fromOffset(32, 24)
+closeBtn.Position = UDim2.new(1, -36, 0, 3)
+closeBtn.Text = "✕"
+closeBtn.TextColor3 = Color3.fromRGB(255, 130, 135)
+closeBtn.BackgroundColor3 = Color3.fromRGB(44, 32, 36)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 14
+closeBtn.BorderSizePixel = 0
+addCorner(closeBtn, 7)
+closeBtn.Parent = header
+
+local tabBar = Instance.new("Frame")
+tabBar.Size = UDim2.new(1, -16, 0, 26)
+tabBar.Position = UDim2.new(0, 8, 0, 42)
+tabBar.BackgroundTransparency = 1
+tabBar.Parent = frame
+
+local tabLayout = Instance.new("UIListLayout")
+tabLayout.FillDirection = Enum.FillDirection.Horizontal
+tabLayout.Padding = UDim.new(0, 4)
+tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
+tabLayout.Parent = tabBar
+
+local tabs, tabButtons = {}, {}
+
+local function selectTab(name)
+	for n, content in pairs(tabs) do
+		content.Visible = (n == name)
+	end
+	for n, b in pairs(tabButtons) do
+		local on = (n == name)
+		b.BackgroundColor3 = on and C.accent or C.btn
+		b.TextColor3 = on and WHITE or C.dim
+	end
+end
+
+local function createTab(name, text, order)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(0.2, -4, 1, 0)
+	b.LayoutOrder = order
+	b.Text = text
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 11
+	b.BorderSizePixel = 0
+	b.BackgroundColor3 = C.btn
+	b.TextColor3 = C.dim
+	addCorner(b, 7)
+	b.Parent = tabBar
+
+	local content = Instance.new("ScrollingFrame")
+	content.Size = UDim2.new(1, -16, 1, -76)
+	content.Position = UDim2.new(0, 8, 0, 72)
+	content.BackgroundTransparency = 1
+	content.BorderSizePixel = 0
+	content.ScrollBarThickness = 4
+	content.ScrollBarImageColor3 = Color3.fromRGB(85, 95, 120)
+	content.ScrollingDirection = Enum.ScrollingDirection.Y
+	content.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	content.CanvasSize = UDim2.new()
+	content.Visible = false
+	content.ZIndex = 21
+	content.Parent = frame
+
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 5)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = content
+
+	local pad = Instance.new("UIPadding")
+	pad.PaddingRight = UDim.new(0, 8)
+	pad.Parent = content
+
+	tabs[name] = content
+	tabButtons[name] = b
+	b.Activated:Connect(function() selectTab(name) end)
+	return content
+end
+
+local visualTab = createTab("Visual", "Визуал", 1)
+local aimTab = createTab("Aim", "Аим", 2)
+local worldTab = createTab("World", "Мир", 3)
+local musicTab = createTab("Music", "Музыка", 4)
+local menuTab = createTab("Menu", "Меню", 5)
+
+-- Сетка 2 колонки для кнопок и переключателей (создаётся один раз на вкладку)
+local grids = {}
+local function getGrid(tab)
+	if grids[tab] then return grids[tab] end
+	local g = Instance.new("Frame")
+	g.Size = UDim2.new(1, 0, 0, 0)
+	g.AutomaticSize = Enum.AutomaticSize.Y
+	g.BackgroundTransparency = 1
+	g.LayoutOrder = #tab:GetChildren()
+	g.ZIndex = 22
+	local gl = Instance.new("UIGridLayout")
+	gl.CellSize = UDim2.new(0.5, -3, 0, 30)
+	gl.CellPadding = UDim2.fromOffset(6, 5)
+	gl.SortOrder = Enum.SortOrder.LayoutOrder
+	gl.Parent = g
+	g.Parent = tab
+	grids[tab] = g
+	return g
+end
+
+local function gridButton(tab, text, color)
+	local g = getGrid(tab)
+	local b = Instance.new("TextButton")
+	b.Text = text
+	b.TextColor3 = WHITE
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 11
+	b.TextTruncate = Enum.TextTruncate.AtEnd
+	b.BackgroundColor3 = color or C.btn
+	b.BorderSizePixel = 0
+	b.ZIndex = 23
+	addCorner(b, 7)
+	b.LayoutOrder = #g:GetChildren()
+	b.Parent = g
+	return b
+end
+
+local toggles = {}
+
+local function refreshToggle(key)
+	local t = toggles[key]
+	if not t then return end
+	local on = settings[key]
+	t.btn.BackgroundColor3 = on and C.on or C.off
+	t.btn.Text = t.text .. ": " .. (on and "ВКЛ" or "ВЫКЛ")
+end
+
+local function createToggle(tab, key, text, onChange)
+	local btn = gridButton(tab, "", C.off)
+	toggles[key] = { btn = btn, text = text }
+	refreshToggle(key)
+	btn.Activated:Connect(function()
+		settings[key] = not settings[key]
+		refreshToggle(key)
+		if onChange then onChange(settings[key]) end
+	end)
+end
+
+local function createSlider(tab, text, min, max, current, callback)
+	local card = Instance.new("Frame")
+	card.Size = UDim2.new(1, 0, 0, 42)
+	card.BackgroundColor3 = Color3.fromRGB(30, 32, 41)
+	card.BorderSizePixel = 0
+	card.ZIndex = 22
+	card.LayoutOrder = #tab:GetChildren()
+	addCorner(card, 8)
+	addStroke(card, Color3.fromRGB(48, 52, 66), 1)
+	card.Parent = tab
+
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, -16, 0, 16)
+	label.Position = UDim2.new(0, 8, 0, 2)
+	label.BackgroundTransparency = 1
+	label.TextColor3 = Color3.fromRGB(220, 225, 238)
+	label.Font = Enum.Font.GothamBold
+	label.TextSize = 11
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.ZIndex = 23
+	label.Parent = card
+
+	-- широкая прозрачная зона касания, чтобы удобно попадать пальцем
+	local hit = Instance.new("TextButton")
+	hit.Size = UDim2.new(1, 0, 0, 26)
+	hit.Position = UDim2.new(0, 0, 0, 16)
+	hit.BackgroundTransparency = 1
+	hit.Text = ""
+	hit.AutoButtonColor = false
+	hit.ZIndex = 23
+	hit.Parent = card
+
+	local bg = Instance.new("Frame")
+	bg.Size = UDim2.new(1, -24, 0, 8)
+	bg.Position = UDim2.new(0, 12, 0.5, -4)
+	bg.BackgroundColor3 = Color3.fromRGB(46, 50, 64)
+	bg.BorderSizePixel = 0
+	bg.ZIndex = 23
+	addCorner(bg, 8)
+	bg.Parent = hit
+
+	local fill = Instance.new("Frame")
+	fill.BackgroundColor3 = Color3.fromRGB(76, 132, 255)
+	fill.BorderSizePixel = 0
+	fill.ZIndex = 24
+	addCorner(fill, 8)
+	fill.Parent = bg
+
+	local thumb = Instance.new("Frame")
+	thumb.Size = UDim2.fromOffset(18, 18)
+	thumb.AnchorPoint = Vector2.new(0.5, 0.5)
+	thumb.BackgroundColor3 = Color3.fromRGB(245, 248, 255)
+	thumb.BorderSizePixel = 0
+	thumb.ZIndex = 25
+	addCorner(thumb, 9)
+	addStroke(thumb, Color3.fromRGB(76, 132, 255), 2)
+	thumb.Parent = bg
+
+	local function setValue(v, fire)
+		local val = math.clamp(math.floor(v + 0.5), min, max)
+		local ratio = (val - min) / math.max(1, max - min)
+		fill.Size = UDim2.new(ratio, 0, 1, 0)
+		thumb.Position = UDim2.new(ratio, 0, 0.5, 0)
+		label.Text = text .. ": " .. val
+		if fire then callback(val) end
+	end
+	setValue(current, false)
+
+	local function fromX(x)
+		if bg.AbsoluteSize.X <= 0 then return end
+		local r = math.clamp((x - bg.AbsolutePosition.X) / bg.AbsoluteSize.X, 0, 1)
+		setValue(min + (max - min) * r, true)
+	end
+
+	local activeInput
+	hit.InputBegan:Connect(function(input)
+		if isPress(input) then
+			activeInput = input
+			tab.ScrollingEnabled = false -- чтобы вкладка не скроллилась под пальцем
+			fromX(input.Position.X)
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if not activeInput then return end
+		local same = input == activeInput
+			or (input.UserInputType == Enum.UserInputType.MouseMovement
+				and activeInput.UserInputType == Enum.UserInputType.MouseButton1)
+		if same then fromX(input.Position.X) end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if input == activeInput then
+			activeInput = nil
+			tab.ScrollingEnabled = true
+		end
+	end)
+end
+
+-- ===================== ЛОГИКА КНОПКИ AIM =====================
+local isAiming = false
+local aimInput = nil
+local YELLOW = Color3.fromRGB(255, 215, 60)
+
+-- кнопку AIM можно двигать, если открыто меню ИЛИ включён переключатель «Двигать AIM»
+local function isEditingAim()
+	return frame.Visible or settings.MoveAim
+end
+
+local function refreshAimButton()
+	local editing = isEditingAim()
+	aimStroke.Color = editing and YELLOW or WHITE
+	aimBtn.Text = editing and "✥ AIM" or "AIM"
+	aimBtn.Visible = settings.AimBot or settings.MoveAim
+end
+
+local function setAiming(v)
+	isAiming = v
+	aimBtn.BackgroundColor3 = v and C.on or C.off
+end
+
+aimBtn.InputBegan:Connect(function(input)
+	if not isPress(input) or isEditingAim() then return end -- в режиме редактирования кнопка только двигается
+	aimInput = input
+	if settings.AimToggleMode then
+		setAiming(not isAiming)
+	else
+		setAiming(true)
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input == aimInput then
+		aimInput = nil
+		if not settings.AimToggleMode then setAiming(false) end
+	end
+end)
+
+makeDraggable(aimBtn, aimBtn, isEditingAim)
+
+-- кнопка меню: тап = открыть/закрыть, тащишь = переместить
+makeDraggable(menuBtn, menuBtn, nil, function()
+	frame.Visible = not frame.Visible
+end)
+
+-- окно меню таскается за шапку
+makeDraggable(header, frame, nil, nil, uiScale)
+
+closeBtn.Activated:Connect(function() frame.Visible = false end)
+
+frame:GetPropertyChangedSignal("Visible"):Connect(function()
+	if frame.Visible then setAiming(false) end
+	refreshAimButton()
+end)
+
+-- ===================== ВКЛАДКИ =====================
+-- Визуал
+createToggle(visualTab, "ESP", "Боксы")
+createToggle(visualTab, "Skeleton", "Скелет")
+createToggle(visualTab, "Tracers", "Трейсеры")
+createToggle(visualTab, "Names", "Имена")
+createToggle(visualTab, "Distance", "Дистанция")
+createToggle(visualTab, "MobESP", "Боты ВХ")
+
+local colorBtn = gridButton(visualTab, "", C.btn)
+local colorStroke = addStroke(colorBtn, WHITE, 2)
+local function refreshColorBtn()
+	colorBtn.Text = "Цвет: " .. (paletteColors[settings.ESPColorIndex] or paletteColors[1]).name
+	colorStroke.Color = getESPColor()
+end
+refreshColorBtn()
+colorBtn.Activated:Connect(function()
+	settings.ESPColorIndex = settings.ESPColorIndex % #paletteColors + 1
+	refreshColorBtn()
+end)
+
+createSlider(visualTab, "Сдвиг оттенка", 0, 360, settings.ESPColorShift, function(v)
+	settings.ESPColorShift = v
+	colorStroke.Color = getESPColor()
+end)
+
+-- Аим
+createToggle(aimTab, "AimBot", "Аимбот", function(on)
+	if not on then setAiming(false) end
+	refreshAimButton()
+end)
+createToggle(aimTab, "AimToggleMode", "AIM-свитч", function()
+	setAiming(false)
+end)
+createToggle(aimTab, "DrawFOV", "FOV-круг")
+createToggle(aimTab, "MoveAim", "Двигать AIM", function()
+	setAiming(false)
+	refreshAimButton()
+end)
+
+local partBtn = gridButton(aimTab, "Цель: " .. aimOptions.Parts[aimOptions.PartIndex], C.btn)
+partBtn.Activated:Connect(function()
+	aimOptions.PartIndex = aimOptions.PartIndex % #aimOptions.Parts + 1
+	partBtn.Text = "Цель: " .. aimOptions.Parts[aimOptions.PartIndex]
+end)
+
+-- КНОПКА: вернуть AIM в исходное положение
+local resetAimBtn = gridButton(aimTab, "↺ AIM на место", Color3.fromRGB(92, 68, 215))
+resetAimBtn.Activated:Connect(function()
+	aimBtn.Position = AIM_BTN_DEFAULT
+end)
+
+createSlider(aimTab, "Радиус FOV", 10, 500, aimOptions.FOV, function(v)
+	aimOptions.FOV = v
+end)
+createSlider(aimTab, "Плавность (больше = мягче)", 1, 20, aimOptions.Smoothness, function(v)
+	aimOptions.Smoothness = v
+end)
+
+-- Мир
+createToggle(worldTab, "NoFog", "Без тумана", applyNoFog)
+createToggle(worldTab, "FullBright", "Фулл Брайт", applyFullBright)
+
+-- Музыка
+local boombox = Instance.new("Sound")
+boombox.Name = "LocalBoombox"
+boombox.Volume = settings.MusicVolume / 10
+boombox.Looped = settings.MusicLooped
+boombox.Parent = playerGui
+
+local soundBox = Instance.new("TextBox")
+soundBox.Size = UDim2.new(1, 0, 0, 30)
+soundBox.PlaceholderText = "Sound ID, например 1837879082"
+soundBox.PlaceholderColor3 = Color3.fromRGB(130, 138, 158)
+soundBox.Text = ""
+soundBox.TextColor3 = WHITE
+soundBox.ClearTextOnFocus = false
+soundBox.BackgroundColor3 = Color3.fromRGB(34, 37, 46)
+soundBox.Font = Enum.Font.Gotham
+soundBox.TextSize = 12
+soundBox.BorderSizePixel = 0
+soundBox.ZIndex = 22
+addCorner(soundBox, 7)
+soundBox.LayoutOrder = #musicTab:GetChildren()
+soundBox.Parent = musicTab
+
+local musicOn = false
+local IDLE_BTN = Color3.fromRGB(52, 58, 76)
+local playBtn = gridButton(musicTab, "▶ / ⏸", IDLE_BTN)
+playBtn.Activated:Connect(function()
+	local id = tonumber(soundBox.Text)
+	if not id then return end
+	local asset = "rbxassetid://" .. id
+	if boombox.SoundId ~= asset then
+		boombox.SoundId = asset
+		boombox:Play()
+		musicOn = true
+	elseif musicOn then
+		boombox:Pause()
+		musicOn = false
+	else
+		boombox:Resume()
+		musicOn = true
+	end
+	playBtn.BackgroundColor3 = musicOn and C.on or IDLE_BTN
+end)
+createToggle(musicTab, "MusicLooped", "Повтор", function(on)
+	boombox.Looped = on
+end)
+
+createSlider(musicTab, "Громкость", 0, 10, settings.MusicVolume, function(v)
+	settings.MusicVolume = v
+	boombox.Volume = v / 10
+end)
+
+-- Меню
+local resetMenuBtn = gridButton(menuTab, "↺ Кнопка меню", Color3.fromRGB(92, 68, 215))
+resetMenuBtn.Activated:Connect(function()
+	menuBtn.Position = MENU_BTN_DEFAULT
+	frame.Position = UDim2.fromScale(0.5, 0.5)
+end)
+local resetAimBtn2 = gridButton(menuTab, "↺ Кнопка AIM", Color3.fromRGB(92, 68, 215))
+resetAimBtn2.Activated:Connect(function()
+	aimBtn.Position = AIM_BTN_DEFAULT
+end)
+createSlider(menuTab, "Размер меню, %", 60, 120, settings.MenuScale, function(v)
+	settings.MenuScale = v
+	uiScale.Scale = v / 100
+end)
+
+refreshAimButton()
+selectTab("Visual")
+
+-- ===================== ЦЕЛИ / ESP =====================
+local function getTargetPart(character)
+	if aimOptions.PartIndex == 1 then
+		return character:FindFirstChild("Head") or character.PrimaryPart or character:FindFirstChild("HumanoidRootPart")
+	end
+	return character:FindFirstChild("HumanoidRootPart") or character.PrimaryPart or character:FindFirstChild("Head")
+end
+
+local function getAimTarget()
+	local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+	if not myRoot then return nil end
+
+	local viewport = Camera.ViewportSize
+	local center = Vector2.new(viewport.X / 2, viewport.Y / 2)
+	local best, bestDist = nil, math.huge
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		local char = player ~= LocalPlayer and player.Character
+		if char then
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			local part = hum and hum.Health > 0 and getTargetPart(char)
+			if part then
+				local sp, onScreen = Camera:WorldToViewportPoint(part.Position)
+				if onScreen and (Vector2.new(sp.X, sp.Y) - center).Magnitude <= aimOptions.FOV then
+					local d = (myRoot.Position - part.Position).Magnitude
+					if d < bestDist then
+						bestDist = d
+						best = part
+					end
+				end
+			end
+		end
+	end
+	return best
+end
+
+local function isValidNPC(model)
+	if not model or not model:IsA("Model") then return false end
+	if model == LocalPlayer.Character or Players:GetPlayerFromCharacter(model) then return false end
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+	return hum ~= nil and root ~= nil and hum.Health > 0
+end
+
+local BONES = {
+	{ "Head", "UpperTorso" }, { "UpperTorso", "LowerTorso" },
+	{ "UpperTorso", "LeftUpperArm" }, { "LeftUpperArm", "LeftLowerArm" }, { "LeftLowerArm", "LeftHand" },
+	{ "UpperTorso", "RightUpperArm" }, { "RightUpperArm", "RightLowerArm" }, { "RightLowerArm", "RightHand" },
+	{ "LowerTorso", "LeftUpperLeg" }, { "LeftUpperLeg", "LeftLowerLeg" }, { "LeftLowerLeg", "LeftFoot" },
+	{ "LowerTorso", "RightUpperLeg" }, { "RightUpperLeg", "RightLowerLeg" }, { "RightLowerLeg", "RightFoot" },
+	-- R6
+	{ "Head", "Torso" }, { "Torso", "Left Arm" }, { "Torso", "Right Arm" },
+	{ "Torso", "Left Leg" }, { "Torso", "Right Leg" },
+}
+local MAX_LINES = 14
+
+local function newLine()
+	local line = Instance.new("Frame")
+	line.BorderSizePixel = 0
+	line.AnchorPoint = Vector2.new(0.5, 0.5)
+	line.Visible = false
+	line.Parent = overlay
+	return line
+end
+
+local function drawLine(line, a, b, color, thickness)
+	local d = b - a
+	local len = d.Magnitude
+	if len <= 1 then
+		line.Visible = false
+		return
+	end
+	local mid = (a + b) * 0.5
+	line.BackgroundColor3 = color
+	line.Position = UDim2.fromOffset(mid.X, mid.Y)
+	line.Size = UDim2.fromOffset(len, thickness)
+	line.Rotation = math.deg(math.atan2(d.Y, d.X))
+	line.Visible = true
+end
+
+local function createESPData()
+	local d = { lines = {} }
+	d.tracer = newLine()
+
+	d.label = Instance.new("TextLabel")
+	d.label.BackgroundTransparency = 1
+	d.label.TextStrokeTransparency = 0
+	d.label.TextSize = 13
+	d.label.Font = Enum.Font.GothamBold
+	d.label.Size = UDim2.fromOffset(110, 24)
+	d.label.Visible = false
+	d.label.Parent = overlay
+
+	d.box = Instance.new("Frame")
+	d.box.BackgroundTransparency = 1
+	d.box.BorderSizePixel = 0
+	d.box.Visible = false
+	d.boxStroke = addStroke(d.box, WHITE, 1.6)
+	d.boxFill = Instance.new("Frame")
+	d.boxFill.Size = UDim2.fromScale(1, 1)
+	d.boxFill.BackgroundTransparency = 0.88
+	d.boxFill.BorderSizePixel = 0
+	d.boxFill.Parent = d.box
+	d.box.Parent = overlay
+	return d
+end
+
+local function hideData(d)
+	d.tracer.Visible = false
+	d.label.Visible = false
+	d.box.Visible = false
+	for _, l in ipairs(d.lines) do l.Visible = false end
+end
+
+local function destroyData(d)
+	if not d then return end
+	d.tracer:Destroy()
+	d.label:Destroy()
+	d.box:Destroy()
+	for _, l in ipairs(d.lines) do l:Destroy() end
+end
+
+local function updateSkeleton(char, d, color)
+	local lines = d.lines
+	if not settings.Skeleton then
+		for _, l in ipairs(lines) do l.Visible = false end
+		return
+	end
+	while #lines < MAX_LINES do
+		lines[#lines + 1] = newLine() -- линии создаются только когда скелет включён
+	end
+	local idx = 1
+	for _, pair in ipairs(BONES) do
+		if idx > #lines then break end
+		local a = char:FindFirstChild(pair[1])
+		local b = char:FindFirstChild(pair[2])
+		if a and b and a:IsA("BasePart") and b:IsA("BasePart") then
+			local sa, onA = Camera:WorldToViewportPoint(a.Position)
+			local sb, onB = Camera:WorldToViewportPoint(b.Position)
+			if sa.Z > 0 and sb.Z > 0 and (onA or onB) then
+				drawLine(lines[idx], Vector2.new(sa.X, sa.Y), Vector2.new(sb.X, sb.Y), color, 1.6)
+				idx += 1
+			end
+		end
+	end
+	for i = idx, #lines do lines[i].Visible = false end
+end
+
+local SIGNS = { -1, 1 }
+
+local function getScreenBox(model)
+	local ok, cf, size = pcall(function() return model:GetBoundingBox() end)
+	if not ok or not cf then return nil end
+	local hx, hy, hz = size.X / 2, size.Y / 2, size.Z / 2
+	local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
+	local any = false
+	for _, sx in ipairs(SIGNS) do
+		for _, sy in ipairs(SIGNS) do
+			for _, sz in ipairs(SIGNS) do
+				local p, on = Camera:WorldToViewportPoint(cf * Vector3.new(hx * sx, hy * sy, hz * sz))
+				if on or p.Z > 0 then
+					if on then any = true end
+					minX, minY = math.min(minX, p.X), math.min(minY, p.Y)
+					maxX, maxY = math.max(maxX, p.X), math.max(maxY, p.Y)
+				end
+			end
+		end
+	end
+	if not any or maxX <= minX or maxY <= minY then return nil end
+	return Vector2.new(minX, minY), Vector2.new(maxX, maxY)
+end
+
+local function updateEntity(d, char, color, displayName, isNPC)
+	local root = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
+	if not root then
+		hideData(d)
+		return
+	end
+
+	d.tracer.BackgroundColor3 = color
+	d.label.TextColor3 = color
+	d.boxStroke.Color = color
+	d.boxFill.BackgroundColor3 = color
+
+	updateSkeleton(char, d, color)
+
+	local tl, br = getScreenBox(char)
+	if settings.ESP and tl then
+		d.box.Position = UDim2.fromOffset(tl.X, tl.Y)
+		d.box.Size = UDim2.fromOffset(br.X - tl.X, br.Y - tl.Y)
+		d.box.Visible = true
+	else
+		d.box.Visible = false
+	end
+
+	local rp, onScreen = Camera:WorldToViewportPoint(root.Position)
+	if onScreen and (settings.Tracers or settings.Names or settings.Distance) then
+		if settings.Tracers then
+			local vs = Camera.ViewportSize
+			drawLine(d.tracer, Vector2.new(vs.X / 2, vs.Y), Vector2.new(rp.X, rp.Y), color, 1.5)
+		else
+			d.tracer.Visible = false
+		end
+
+		if settings.Names or settings.Distance then
+			local text = ""
+			if settings.Names or isNPC then text = displayName end
+			if settings.Distance then
+				local dist = math.floor((Camera.CFrame.Position - root.Position).Magnitude)
+				text = (text ~= "" and text .. "\n" or "") .. "[" .. dist .. "m]"
+			end
+			local lx = tl and ((tl.X + br.X) * 0.5 - 55) or (rp.X - 55)
+			local ly = tl and (tl.Y - 26) or (rp.Y - 35)
+			d.label.Text = text
+			d.label.Position = UDim2.fromOffset(lx, ly)
+			d.label.Visible = true
+		else
+			d.label.Visible = false
+		end
+	else
+		d.tracer.Visible = false
+		d.label.Visible = false
+	end
+end
+
+-- ===================== ГЛАВНЫЙ ЦИКЛ =====================
+local playerESP = {}
+local npcESP = {}
+local npcList = {}
+local lastNPCScan = 0
+local visualsWereOn = false
+
+Players.PlayerRemoving:Connect(function(player)
+	destroyData(playerESP[player])
+	playerESP[player] = nil
+end)
+
+local function scanNPCs()
+	local found = {}
+	local list = {}
+	for _, obj in ipairs(NPC_CONTAINER:GetChildren()) do
+		if isValidNPC(obj) then
+			found[obj] = true
+			list[#list + 1] = obj
+			if not npcESP[obj] then npcESP[obj] = createESPData() end
+		end
+	end
+	-- чистим данные удалённых/умерших ботов (чтобы не копился мусор)
+	for obj, d in pairs(npcESP) do
+		if not found[obj] then
+			destroyData(d)
+			npcESP[obj] = nil
+		end
+	end
+	npcList = list
+end
+
+local function hideAllESP()
+	for _, d in pairs(playerESP) do hideData(d) end
+	for _, d in pairs(npcESP) do hideData(d) end
+end
+
+local function onStep()
+	if not Camera then return end
+
+	-- FOV-круг
+	if settings.DrawFOV then
+		fovCircle.Size = UDim2.fromOffset(aimOptions.FOV * 2, aimOptions.FOV * 2)
+		fovCircle.Visible = true
+	else
+		fovCircle.Visible = false
+	end
+
+	-- Аим
+	if settings.AimBot and isAiming then
+		local target = getAimTarget()
+		if target then
+			local goal = CFrame.new(Camera.CFrame.Position, target.Position)
+			local alpha = math.clamp(1 / math.max(1, aimOptions.Smoothness), 0.05, 1)
+			Camera.CFrame = Camera.CFrame:Lerp(goal, alpha)
+		end
+	end
+
+	-- ESP: если ничего визуального не включено — не тратим ресурсы телефона
+	local visualsOn = settings.ESP or settings.Skeleton or settings.Tracers or settings.Names or settings.Distance
+	if not visualsOn then
+		if visualsWereOn then
+			hideAllESP()
+			visualsWereOn = false
+		end
+		return
+	end
+	visualsWereOn = true
+
+	local color = getESPColor()
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= LocalPlayer then
+			local d = playerESP[player]
+			if not d then
+				d = createESPData()
+				playerESP[player] = d
+			end
+			local char = player.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if char and hum and hum.Health > 0 then
+				updateEntity(d, char, color, player.Name, false)
+			else
+				hideData(d)
+			end
+		end
+	end
+
+	if settings.MobESP then
+		local now = os.clock()
+		if now - lastNPCScan >= NPC_SCAN_INTERVAL then
+			lastNPCScan = now
+			scanNPCs()
+		end
+		local npcColor = Color3.fromRGB(255, 165, 45)
+		for _, npc in ipairs(npcList) do
+			local d = npcESP[npc]
+			if d then
+				if isValidNPC(npc) then
+					updateEntity(d, npc, npcColor, "[BOT] " .. npc.Name, true)
+				else
+					hideData(d)
+				end
+			end
+		end
+	else
+		for _, d in pairs(npcESP) do hideData(d) end
+	end
+end
+
+-- после стандартной камеры Roblox, чтобы аим не перебивался
+RunService:BindToRenderStep("MobileHvHMenu", Enum.RenderPriority.Camera.Value + 1, onStep)
