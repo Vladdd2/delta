@@ -56,7 +56,8 @@ local paletteColors = {
 
 local settings = {
 	ESP = false,
-	Skeleton = false,
+	Chams = false,
+	AdminCheck = false,
 	Tracers = false,
 	Names = false,
 	Distance = false,
@@ -84,7 +85,8 @@ local aimOptions = {
 
 local binds = {
 	ESP = Enum.KeyCode.E,
-	Skeleton = Enum.KeyCode.K,
+	Chams = Enum.KeyCode.K,
+	AdminCheck = Enum.KeyCode.B,
 	Tracers = Enum.KeyCode.T,
 	Names = Enum.KeyCode.N,
 	Distance = Enum.KeyCode.Y,
@@ -142,6 +144,36 @@ local function getESPColor()
 	return baseColor
 end
 
+local function getRainbowColor(offset)
+	local hue = ((os.clock() * 0.65) + (offset or 0)) % 1
+	return Color3.fromHSV(hue, 0.9, 1)
+end
+
+local function isCharacterInvisible(char)
+	if not char or not char.Parent then return false end
+	local totalParts = 0
+	local invisibleParts = 0
+
+	for _, desc in ipairs(char:GetDescendants()) do
+		if desc:IsA("BasePart") and desc.Name ~= "HumanoidRootPart" then
+			totalParts = totalParts + 1
+			if desc.Transparency >= 0.85 or desc.LocalTransparencyModifier >= 0.85 then
+				invisibleParts = invisibleParts + 1
+			end
+		elseif desc:IsA("Decal") or desc:IsA("Texture") then
+			if desc.Transparency >= 0.85 then
+				invisibleParts = invisibleParts + 0.5
+			end
+		end
+	end
+
+	return totalParts > 0 and (invisibleParts / totalParts) >= 0.65
+end
+
+local highlightsFolder = Instance.new("Folder")
+highlightsFolder.Name = "ProjectDeltaHighlights"
+highlightsFolder.Parent = game:GetService("CoreGui")
+
 local playerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 -- Объект звука для Бумбокса
@@ -194,7 +226,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -12, 1, 0)
 title.Position = UDim2.new(0, 6, 0, 0)
 title.BackgroundTransparency = 1
-title.Text = "ПРОЕКТ DELTA  •  ESP + SKELETON + CONFIG"
+title.Text = "ПРОЕКТ DELTA  •  CHAMS + ADMIN CHECK + CONFIG"
 title.TextColor3 = Color3.fromRGB(225, 230, 242)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 11
@@ -239,7 +271,7 @@ local function createTabButton(name, text, xPos, width)
 	content.Position = UDim2.new(0, 8, 0, 76)
 	content.BackgroundTransparency = 1
 	content.BorderSizePixel = 0
-	content.CanvasSize = UDim2.new(0, 0, 0, 520)
+	content.CanvasSize = UDim2.new(0, 0, 0, 560)
 	content.ScrollBarThickness = 4
 	content.ScrollBarImageColor3 = Color3.fromRGB(85, 95, 120)
 	content.Visible = (name == currentTab)
@@ -502,16 +534,17 @@ end
 
 -- Заполнение вкладки Визуал
 createToggle(visualTab, "ESP", "Хитбокс (ESP)", 4)
-createToggle(visualTab, "Skeleton", "Скелетон", 42)
-createToggle(visualTab, "Tracers", "Трейсеры", 80)
-createToggle(visualTab, "Names", "Никнеймы", 118)
-createToggle(visualTab, "Distance", "Дистанция", 156)
-createToggle(visualTab, "MobESP", "ВХ на Ботов", 194)
+createToggle(visualTab, "Chams", "Свечение (Chams)", 42)
+createToggle(visualTab, "AdminCheck", "Админ чек (MOD)", 80)
+createToggle(visualTab, "Tracers", "Трейсеры", 118)
+createToggle(visualTab, "Names", "Никнеймы", 156)
+createToggle(visualTab, "Distance", "Дистанция", 194)
+createToggle(visualTab, "MobESP", "ВХ на Ботов", 232)
 
--- Палитра цветов ВХ
+-- Палитра цветов ВХ и Свечения
 local paletteCard = Instance.new("Frame")
 paletteCard.Size = UDim2.new(1, 0, 0, 102)
-paletteCard.Position = UDim2.new(0, 0, 0, 232)
+paletteCard.Position = UDim2.new(0, 0, 0, 270)
 paletteCard.BackgroundColor3 = Color3.fromRGB(30, 32, 41)
 paletteCard.BorderSizePixel = 0
 paletteCard.Parent = visualTab
@@ -529,7 +562,7 @@ local paletteTitle = Instance.new("TextLabel")
 paletteTitle.Size = UDim2.new(1, -16, 0, 20)
 paletteTitle.Position = UDim2.new(0, 8, 0, 4)
 paletteTitle.BackgroundTransparency = 1
-paletteTitle.Text = "Палитра ВХ: " .. (paletteColors[settings.ESPColorIndex] and paletteColors[settings.ESPColorIndex].name or "Красный")
+paletteTitle.Text = "Цвет свечения и ВХ: " .. (paletteColors[settings.ESPColorIndex] and paletteColors[settings.ESPColorIndex].name or "Красный")
 paletteTitle.TextColor3 = Color3.fromRGB(225, 230, 242)
 paletteTitle.Font = Enum.Font.GothamBold
 paletteTitle.TextSize = 11
@@ -540,7 +573,7 @@ local swatchButtons = {}
 
 local function refreshPaletteUI()
 	local entry = paletteColors[settings.ESPColorIndex] or paletteColors[1]
-	paletteTitle.Text = "Палитра ВХ: " .. entry.name
+	paletteTitle.Text = "Цвет свечения и ВХ: " .. entry.name
 	paletteStroke.Color = getESPColor()
 	for idx, swBtn in ipairs(swatchButtons) do
 		local swStroke = swBtn:FindFirstChildOfClass("UIStroke")
@@ -589,7 +622,7 @@ for idx, item in ipairs(paletteColors) do
 	end)
 end
 
-local shiftSlider = createSlider(visualTab, "Сдвиг оттенка", 340, 0, 360, settings.ESPColorShift, function(v)
+local shiftSlider = createSlider(visualTab, "Сдвиг оттенка", 378, 0, 360, settings.ESPColorShift, function(v)
 	settings.ESPColorShift = v
 	paletteStroke.Color = getESPColor()
 end)
@@ -776,7 +809,7 @@ configSelectBtn.MouseButton1Click:Connect(function()
 	configStatusLabel.Text = "Статус: выбран " .. configSlots[currentConfigIndex]
 end)
 
-local bindKeysOrder = {"ESP", "Skeleton", "Tracers", "Names", "Distance", "AimBot", "MobESP", "Menu"}
+local bindKeysOrder = {"ESP", "Chams", "AdminCheck", "Tracers", "Names", "Distance", "AimBot", "MobESP", "Menu"}
 
 local function buildConfigPayload()
 	local serializedBinds = {}
@@ -788,7 +821,8 @@ local function buildConfigPayload()
 		slot = configSlots[currentConfigIndex],
 		settings = {
 			ESP = settings.ESP,
-			Skeleton = settings.Skeleton,
+			Chams = settings.Chams,
+			AdminCheck = settings.AdminCheck,
 			Tracers = settings.Tracers,
 			Names = settings.Names,
 			Distance = settings.Distance,
@@ -1378,138 +1412,33 @@ local function isValidNPC(model)
 	return false
 end
 
--- Скелетон + круг на голове
-local SKELETON_BONE_PAIRS = {
-	{"Head", "UpperTorso"},
-	{"UpperTorso", "LowerTorso"},
-	{"UpperTorso", "LeftUpperArm"},
-	{"LeftUpperArm", "LeftLowerArm"},
-	{"LeftLowerArm", "LeftHand"},
-	{"UpperTorso", "RightUpperArm"},
-	{"RightUpperArm", "RightLowerArm"},
-	{"RightLowerArm", "RightHand"},
-	{"LowerTorso", "LeftUpperLeg"},
-	{"LeftUpperLeg", "LeftLowerLeg"},
-	{"LeftLowerLeg", "LeftFoot"},
-	{"LowerTorso", "RightUpperLeg"},
-	{"RightUpperLeg", "RightLowerLeg"},
-	{"RightLowerLeg", "RightFoot"},
-	{"Head", "Torso"},
-	{"Torso", "Left Arm"},
-	{"Torso", "Right Arm"},
-	{"Torso", "Left Leg"},
-	{"Torso", "Right Leg"}
-}
-
-local function createSkeletonLines(parent, count)
-	local lines = {}
-	for i = 1, count do
-		local line = Instance.new("Frame")
-		line.BorderSizePixel = 0
-		line.AnchorPoint = Vector2.new(0.5, 0.5)
-		line.Visible = false
-		line.Parent = parent
-		lines[i] = line
-	end
-	return lines
+-- Стойкое свечение (Highlight) без сброса при респавне и смене персонажа
+local function createChamsHighlight(name)
+	local hl = Instance.new("Highlight")
+	hl.Name = name
+	hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	hl.FillTransparency = 0.55
+	hl.OutlineTransparency = 0
+	hl.Enabled = false
+	hl.Parent = highlightsFolder
+	return hl
 end
 
-local function createHeadCircle(parent)
-	local circle = Instance.new("Frame")
-	circle.AnchorPoint = Vector2.new(0.5, 0.5)
-	circle.BackgroundTransparency = 1
-	circle.BorderSizePixel = 0
-	circle.Visible = false
-
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(1, 0)
-	corner.Parent = circle
-
-	local stroke = Instance.new("UIStroke")
-	stroke.Thickness = 1.6
-	stroke.Parent = circle
-
-	circle.Parent = parent
-	return circle, stroke
-end
-
-local function drawLineBetween(lineFrame, posA, posB, color)
-	local delta = posB - posA
-	local dist = delta.Magnitude
-	if dist <= 1 then
-		lineFrame.Visible = false
-		return
-	end
-	local center = (posA + posB) * 0.5
-	lineFrame.BackgroundColor3 = color
-	lineFrame.Position = UDim2.new(0, center.X, 0, center.Y)
-	lineFrame.Size = UDim2.new(0, dist, 0, 1.6)
-	lineFrame.Rotation = math.deg(math.atan2(delta.Y, delta.X))
-	lineFrame.Visible = true
-end
-
-local function hideSkeletonLines(lines)
-	if not lines then return end
-	for _, line in ipairs(lines) do
-		line.Visible = false
-	end
-end
-
-local function updateCharacterSkeleton(char, lines, headCircle, headStroke, color)
-	if not settings.Skeleton or not char or not Camera then
-		hideSkeletonLines(lines)
-		if headCircle then
-			headCircle.Visible = false
+local function syncHighlightTarget(hl, char, enabled, color)
+	if not hl then return end
+	if not enabled or not char or not char.Parent then
+		hl.Enabled = false
+		if hl.Adornee ~= nil then
+			hl.Adornee = nil
 		end
 		return
 	end
-
-	local lineIdx = 1
-	for _, pair in ipairs(SKELETON_BONE_PAIRS) do
-		if lineIdx > #lines then break end
-		local partA = char:FindFirstChild(pair[1])
-		local partB = char:FindFirstChild(pair[2])
-		if partA and partB and partA:IsA("BasePart") and partB:IsA("BasePart") then
-			local screenA, onScreenA = Camera:WorldToViewportPoint(partA.Position)
-			local screenB, onScreenB = Camera:WorldToViewportPoint(partB.Position)
-			if screenA.Z > 0 and screenB.Z > 0 and (onScreenA or onScreenB) then
-				drawLineBetween(lines[lineIdx], Vector2.new(screenA.X, screenA.Y), Vector2.new(screenB.X, screenB.Y), color)
-				lineIdx = lineIdx + 1
-			end
-		end
+	if hl.Adornee ~= char then
+		hl.Adornee = char
 	end
-
-	for i = lineIdx, #lines do
-		lines[i].Visible = false
-	end
-
-	if headCircle and headStroke then
-		local headPart = char:FindFirstChild("Head")
-		if headPart and headPart:IsA("BasePart") then
-			local headScreen, onScreen = Camera:WorldToViewportPoint(headPart.Position)
-			if onScreen and headScreen.Z > 0 then
-				local headRadius3D = math.max(headPart.Size.X, headPart.Size.Y, headPart.Size.Z) * 0.55
-
-				local camRight = Camera.CFrame.RightVector
-				local camUp = Camera.CFrame.UpVector
-				local pRight = Camera:WorldToViewportPoint(headPart.Position + camRight * headRadius3D)
-				local pUp = Camera:WorldToViewportPoint(headPart.Position + camUp * headRadius3D)
-
-				local rX = math.abs(pRight.X - headScreen.X)
-				local rY = math.abs(pUp.Y - headScreen.Y)
-				local pixelRadius = math.max(2, (rX + rY) * 0.5)
-
-				headCircle.Position = UDim2.new(0, headScreen.X, 0, headScreen.Y)
-				headCircle.Size = UDim2.new(0, pixelRadius * 2, 0, pixelRadius * 2)
-				headStroke.Color = color
-				headCircle.Visible = true
-			else
-				headCircle.Visible = false
-			end
-		else
-			headCircle.Visible = false
-		end
-	end
+	hl.FillColor = color
+	hl.OutlineColor = color
+	hl.Enabled = true
 end
 
 -- Чистая рамка строго по хитбоксам (без заливки и лишних элементов)
@@ -1594,9 +1523,17 @@ local function getPlayerESP(player)
 	data.label.Visible = false
 	data.label.Parent = screenGui
 
+	data.modLabel = Instance.new("TextLabel")
+	data.modLabel.BackgroundTransparency = 1
+	data.modLabel.TextStrokeTransparency = 0
+	data.modLabel.TextSize = 14
+	data.modLabel.Font = Enum.Font.GothamBlack
+	data.modLabel.Text = "MOD"
+	data.modLabel.Visible = false
+	data.modLabel.Parent = screenGui
+
 	data.box, data.boxStroke = createHitboxFrame(screenGui)
-	data.skeletonLines = createSkeletonLines(screenGui, 18)
-	data.headCircle, data.headStroke = createHeadCircle(screenGui)
+	data.highlight = createChamsHighlight("PD_Player_" .. player.UserId)
 
 	espCache[player] = data
 	return data
@@ -1619,9 +1556,17 @@ local function getNPCESP(npcModel)
 	data.label.Visible = false
 	data.label.Parent = screenGui
 
+	data.modLabel = Instance.new("TextLabel")
+	data.modLabel.BackgroundTransparency = 1
+	data.modLabel.TextStrokeTransparency = 0
+	data.modLabel.TextSize = 14
+	data.modLabel.Font = Enum.Font.GothamBlack
+	data.modLabel.Text = "MOD"
+	data.modLabel.Visible = false
+	data.modLabel.Parent = screenGui
+
 	data.box, data.boxStroke = createHitboxFrame(screenGui)
-	data.skeletonLines = createSkeletonLines(screenGui, 18)
-	data.headCircle, data.headStroke = createHeadCircle(screenGui)
+	data.highlight = createChamsHighlight("PD_NPC_" .. tostring(npcModel))
 
 	npcEspCache[npcModel] = data
 	return data
@@ -1631,13 +1576,9 @@ local function destroyESPData(data)
 	if not data then return end
 	if data.tracer then data.tracer:Destroy() end
 	if data.label then data.label:Destroy() end
+	if data.modLabel then data.modLabel:Destroy() end
 	if data.box then data.box:Destroy() end
-	if data.headCircle then data.headCircle:Destroy() end
-	if data.skeletonLines then
-		for _, line in ipairs(data.skeletonLines) do
-			line:Destroy()
-		end
-	end
+	if data.highlight then data.highlight:Destroy() end
 end
 
 Players.PlayerRemoving:Connect(function(player)
@@ -1650,9 +1591,12 @@ end)
 local function hideData(data)
 	if data.tracer then data.tracer.Visible = false end
 	if data.label then data.label.Visible = false end
+	if data.modLabel then data.modLabel.Visible = false end
 	if data.box then data.box.Visible = false end
-	if data.headCircle then data.headCircle.Visible = false end
-	hideSkeletonLines(data.skeletonLines)
+	if data.highlight then
+		data.highlight.Enabled = false
+		data.highlight.Adornee = nil
+	end
 end
 
 local isUnloaded = false
@@ -1685,6 +1629,10 @@ quitBtn.MouseButton1Click:Connect(function()
 		npcEspCache[npc] = nil
 	end
 
+	if highlightsFolder then
+		highlightsFolder:Destroy()
+	end
+
 	if boomboxSound then
 		boomboxSound:Stop()
 		boomboxSound:Destroy()
@@ -1695,10 +1643,10 @@ quitBtn.MouseButton1Click:Connect(function()
 	end
 end)
 
-renderConnection = RunService.RenderStepped:Connect(function()
+renderConnection = RunService.RenderStepped:Connect(function(dt)
 	if isUnloaded or not Camera then return end
 
-	local activeESPColor = getESPColor()
+	local baseESPColor = getESPColor()
 
 	if settings.NoFog then
 		applyNoFog(true)
@@ -1725,8 +1673,8 @@ renderConnection = RunService.RenderStepped:Connect(function()
 		end
 	end
 
-	-- 1. Отрисовка ESP для Игроков
-	for _, player in ipairs(Players:GetPlayers()) do
+	-- 1. Отрисовка ESP и Свечения для Игроков
+	for idx, player in ipairs(Players:GetPlayers()) do
 		if player == LocalPlayer then continue end
 
 		local data = getPlayerESP(player)
@@ -1739,11 +1687,14 @@ renderConnection = RunService.RenderStepped:Connect(function()
 			continue
 		end
 
-		data.tracer.BackgroundColor3 = activeESPColor
-		data.label.TextColor3 = activeESPColor
-		data.boxStroke.Color = activeESPColor
+		local isInvis = settings.AdminCheck and isCharacterInvisible(char)
+		local activeColor = isInvis and getRainbowColor(idx * 0.17) or baseESPColor
 
-		updateCharacterSkeleton(char, data.skeletonLines, data.headCircle, data.headStroke, activeESPColor)
+		syncHighlightTarget(data.highlight, char, settings.Chams, activeColor)
+
+		data.tracer.BackgroundColor3 = activeColor
+		data.label.TextColor3 = activeColor
+		data.boxStroke.Color = activeColor
 
 		local topLeft, bottomRight = getCharacterHitboxScreenBox(char)
 		local rootPos, onScreen = Camera:WorldToViewportPoint(rootPart.Position)
@@ -1754,6 +1705,18 @@ renderConnection = RunService.RenderStepped:Connect(function()
 			data.box.Visible = true
 		else
 			data.box.Visible = false
+		end
+
+		if isInvis and onScreen then
+			local modColor = getRainbowColor(idx * 0.25)
+			local modX = topLeft and ((topLeft.X + bottomRight.X) * 0.5 - 35) or (rootPos.X - 35)
+			local modY = topLeft and (topLeft.Y - 46) or (rootPos.Y - 56)
+			data.modLabel.TextColor3 = modColor
+			data.modLabel.Position = UDim2.new(0, modX, 0, modY)
+			data.modLabel.Size = UDim2.new(0, 70, 0, 18)
+			data.modLabel.Visible = true
+		else
+			data.modLabel.Visible = false
 		end
 
 		if (settings.Tracers or settings.Names or settings.Distance) and onScreen then
@@ -1795,19 +1758,20 @@ renderConnection = RunService.RenderStepped:Connect(function()
 		end
 	end
 
-	-- 2. Отрисовка ESP для Ботов и Боссов
+	-- 2. Отрисовка ESP и Свечения для Ботов и Боссов
 	if settings.MobESP then
-		for _, obj in ipairs(workspace:GetChildren()) do
+		for idx, obj in ipairs(workspace:GetChildren()) do
 			if isValidNPC(obj) then
 				local npcData = getNPCESP(obj)
 				local rootPart = obj:FindFirstChild("HumanoidRootPart") or obj.PrimaryPart
-				local npcColor = Color3.fromRGB(255, 165, 45)
+				local isInvis = settings.AdminCheck and isCharacterInvisible(obj)
+				local npcColor = isInvis and getRainbowColor(idx * 0.21) or Color3.fromRGB(255, 165, 45)
+
+				syncHighlightTarget(npcData.highlight, obj, settings.Chams, npcColor)
 
 				npcData.tracer.BackgroundColor3 = npcColor
 				npcData.label.TextColor3 = npcColor
 				npcData.boxStroke.Color = npcColor
-
-				updateCharacterSkeleton(obj, npcData.skeletonLines, npcData.headCircle, npcData.headStroke, npcColor)
 
 				local topLeft, bottomRight = getCharacterHitboxScreenBox(obj)
 				local rootPos, onScreen = Camera:WorldToViewportPoint(rootPart.Position)
@@ -1818,6 +1782,18 @@ renderConnection = RunService.RenderStepped:Connect(function()
 					npcData.box.Visible = true
 				else
 					npcData.box.Visible = false
+				end
+
+				if isInvis and onScreen then
+					local modColor = getRainbowColor(idx * 0.3)
+					local modX = topLeft and ((topLeft.X + bottomRight.X) * 0.5 - 35) or (rootPos.X - 35)
+					local modY = topLeft and (topLeft.Y - 46) or (rootPos.Y - 56)
+					npcData.modLabel.TextColor3 = modColor
+					npcData.modLabel.Position = UDim2.new(0, modX, 0, modY)
+					npcData.modLabel.Size = UDim2.new(0, 70, 0, 18)
+					npcData.modLabel.Visible = true
+				else
+					npcData.modLabel.Visible = false
 				end
 
 				if (settings.Tracers or settings.Names or settings.Distance) and onScreen then
