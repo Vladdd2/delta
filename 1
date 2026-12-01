@@ -30,17 +30,20 @@ local NPC_SCAN_INTERVAL = 1                             -- как часто и�
 
 local settings = {
 	ESP = false,
+	Chams = false,
+	AdminCheck = false,
 	Skeleton = false,
 	Tracers = false,
 	Names = false,
 	Distance = false,
-	TeamCheck = true,
-	HardLock = true,       -- жёсткая фиксация (target lock) на выбранной цели
 	MobESP = false,
 	AimBot = false,
 	DrawFOV = false,
 	AimToggleMode = false, -- false = удержание, true = нажал/нажал
-	AimFPSSmooth = false,  -- сглаживание аима не зависит от FPS
+	AimFPSSmooth = true,   -- сглаживание аима не зависит от FPS
+	AimLock = true,        -- «залипание» на цели, пока держишь кнопку AIM
+	AimNearCrosshair = false, -- false = ближайший по дистанции (как в оригинале), true = ближайший к прицелу
+	AimBtnSize = 70,
 	MoveAim = false,       -- режим перемещения кнопки AIM (работает и при закрытом меню)
 	NoFog = false,
 	FullBright = false,
@@ -72,47 +75,6 @@ local paletteColors = {
 	{ name = "Розовый", color = Color3.fromRGB(255, 95, 190) },
 	{ name = "Белый", color = Color3.fromRGB(245, 248, 255) },
 }
-
--- ===================== ПРОВЕРКА КОМАНДЫ =====================
-local function isTeammate(targetPlayer)
-	if not targetPlayer or targetPlayer == LocalPlayer then
-		return false
-	end
-
-	if LocalPlayer.Team ~= nil and targetPlayer.Team ~= nil then
-		if LocalPlayer.Team == targetPlayer.Team then
-			return true
-		end
-	end
-
-	if LocalPlayer.TeamColor and targetPlayer.TeamColor then
-		if not LocalPlayer.Neutral and not targetPlayer.Neutral and LocalPlayer.TeamColor == targetPlayer.TeamColor then
-			return true
-		end
-	end
-
-	local myTeamAttr = LocalPlayer:GetAttribute("Team") or LocalPlayer:GetAttribute("Faction") or LocalPlayer:GetAttribute("Squad")
-	local targetTeamAttr = targetPlayer:GetAttribute("Team") or targetPlayer:GetAttribute("Faction") or targetPlayer:GetAttribute("Squad")
-	if myTeamAttr ~= nil and targetTeamAttr ~= nil and myTeamAttr == targetTeamAttr and tostring(myTeamAttr) ~= "" then
-		return true
-	end
-
-	local function getTeamValue(plr)
-		local valObj = plr:FindFirstChild("Team") or plr:FindFirstChild("Faction") or plr:FindFirstChild("Squad")
-		if valObj and valObj:IsA("ValueBase") then
-			return valObj.Value
-		end
-		return nil
-	end
-
-	local myTeamVal = getTeamValue(LocalPlayer)
-	local targetTeamVal = getTeamValue(targetPlayer)
-	if myTeamVal ~= nil and targetTeamVal ~= nil and myTeamVal == targetTeamVal and tostring(myTeamVal) ~= "" then
-		return true
-	end
-
-	return false
-end
 
 -- ===================== МИР (туман / яркость) =====================
 local originalLighting = {
@@ -207,6 +169,7 @@ end
 
 local screenGui -- создаётся ниже, объявлен заранее, чтобы его видели функции выше
 
+-- Не даём кнопке/окну уехать за экран (иначе их не достать)
 local function clampToScreen(obj, scaleDiv)
 	if not screenGui then return end
 	local vs = screenGui.AbsoluteSize
@@ -221,6 +184,8 @@ local function clampToScreen(obj, scaleDiv)
 	end
 end
 
+-- Перетаскивание пальцем. canDrag — функция, разрешающая перетаскивание.
+-- onTap — короткое нажатие без движения. scaleObj — UIScale цели (если есть).
 local function makeDraggable(handle, target, canDrag, onTap, scaleObj)
 	local activeInput, startPos, startTarget, moved
 	handle.InputBegan:Connect(function(input)
@@ -268,6 +233,7 @@ screenGui.DisplayOrder = 50
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = playerGui
 
+-- слой для ESP (не перехватывает касания)
 local overlay = Instance.new("Frame")
 overlay.Size = UDim2.fromScale(1, 1)
 overlay.BackgroundTransparency = 1
@@ -283,6 +249,7 @@ addStroke(fovCircle, WHITE, 1.2)
 addCorner(fovCircle, 999)
 fovCircle.Parent = overlay
 
+-- ---- Кнопка меню ----
 local menuBtn = Instance.new("TextButton")
 menuBtn.Size = UDim2.fromOffset(48, 48)
 menuBtn.Position = MENU_BTN_DEFAULT
@@ -298,6 +265,7 @@ addCorner(menuBtn, 24)
 addStroke(menuBtn, C.accent, 2)
 menuBtn.Parent = screenGui
 
+-- ---- Кнопка AIM ----
 local aimBtn = Instance.new("TextButton")
 aimBtn.Size = UDim2.fromOffset(70, 70)
 aimBtn.Position = AIM_BTN_DEFAULT
@@ -310,10 +278,11 @@ aimBtn.BackgroundTransparency = 0.25
 aimBtn.BorderSizePixel = 0
 aimBtn.Visible = false
 aimBtn.ZIndex = 30
-addCorner(aimBtn, 35)
+addCorner(aimBtn, 35).CornerRadius = UDim.new(0.5, 0)
 local aimStroke = addStroke(aimBtn, WHITE, 2)
 aimBtn.Parent = screenGui
 
+-- ---- Окно меню ----
 local frame = Instance.new("Frame")
 frame.AnchorPoint = Vector2.new(0.5, 0.5)
 frame.Position = UDim2.fromScale(0.5, 0.5)
@@ -436,6 +405,7 @@ local worldTab = createTab("World", "Мир", 3)
 local musicTab = createTab("Music", "Музыка", 4)
 local menuTab = createTab("Menu", "Меню", 5)
 
+-- Сетка 2 колонки для кнопок и переключателей (создаётся один раз на вкладку)
 local grids = {}
 local function getGrid(tab)
 	if grids[tab] then return grids[tab] end
@@ -515,6 +485,7 @@ local function createSlider(tab, text, min, max, current, callback)
 	label.ZIndex = 23
 	label.Parent = card
 
+	-- широкая прозрачная зона касания, чтобы удобно попадать пальцем
 	local hit = Instance.new("TextButton")
 	hit.Size = UDim2.new(1, 0, 0, 26)
 	hit.Position = UDim2.new(0, 0, 0, 16)
@@ -570,7 +541,7 @@ local function createSlider(tab, text, min, max, current, callback)
 	hit.InputBegan:Connect(function(input)
 		if isPress(input) then
 			activeInput = input
-			tab.ScrollingEnabled = false
+			tab.ScrollingEnabled = false -- чтобы вкладка не скроллилась под пальцем
 			fromX(input.Position.X)
 		end
 	end)
@@ -589,17 +560,14 @@ local function createSlider(tab, text, min, max, current, callback)
 	end)
 end
 
--- ===================== ЛОГИКА КНОПКИ AIM И TARGET LOCK =====================
-local aimMethod = 1
+-- ===================== ЛОГИКА КНОПКИ AIM =====================
+local lockedChar = nil -- цель, на которую «залип» аим
+local aimMethod = 1 -- 1 = RenderStepped (как в оригинале), 2 = сразу после камеры Roblox
 local isAiming = false
 local aimInput = nil
-local lockedPlayer = nil
 local YELLOW = Color3.fromRGB(255, 215, 60)
 
-local function clearLockedTarget()
-	lockedPlayer = nil
-end
-
+-- кнопку AIM можно двигать, если открыто меню ИЛИ включён переключатель «Двигать AIM»
 local function isEditingAim()
 	return frame.Visible or settings.MoveAim
 end
@@ -613,14 +581,11 @@ end
 
 local function setAiming(v)
 	isAiming = v
-	if not v then
-		clearLockedTarget()
-	end
 	aimBtn.BackgroundColor3 = v and C.on or C.off
 end
 
 aimBtn.InputBegan:Connect(function(input)
-	if not isPress(input) or isEditingAim() then return end
+	if not isPress(input) or isEditingAim() then return end -- в режиме редактирования кнопка только двигается
 	aimInput = input
 	if settings.AimToggleMode then
 		setAiming(not isAiming)
@@ -638,10 +603,12 @@ end)
 
 makeDraggable(aimBtn, aimBtn, isEditingAim)
 
+-- кнопка меню: тап = открыть/закрыть, тащишь = переместить
 makeDraggable(menuBtn, menuBtn, nil, function()
 	frame.Visible = not frame.Visible
 end)
 
+-- окно меню таскается за шапку
 makeDraggable(header, frame, nil, nil, uiScale)
 
 closeBtn.Activated:Connect(function() frame.Visible = false end)
@@ -654,11 +621,12 @@ end)
 -- ===================== ВКЛАДКИ =====================
 -- Визуал
 createToggle(visualTab, "ESP", "Боксы")
+createToggle(visualTab, "Chams", "Свечение")
+createToggle(visualTab, "AdminCheck", "Невидимки (MOD)")
 createToggle(visualTab, "Skeleton", "Скелет")
 createToggle(visualTab, "Tracers", "Трейсеры")
 createToggle(visualTab, "Names", "Имена")
 createToggle(visualTab, "Distance", "Дистанция")
-createToggle(visualTab, "TeamCheck", "Тим Чек")
 createToggle(visualTab, "MobESP", "Боты ВХ")
 
 local colorBtn = gridButton(visualTab, "", C.btn)
@@ -683,13 +651,12 @@ createToggle(aimTab, "AimBot", "Аимбот", function(on)
 	if not on then setAiming(false) end
 	refreshAimButton()
 end)
-createToggle(aimTab, "HardLock", "Таргет лок", function()
-	clearLockedTarget()
-end)
 createToggle(aimTab, "AimToggleMode", "AIM-свитч", function()
 	setAiming(false)
 end)
 createToggle(aimTab, "DrawFOV", "FOV-круг")
+createToggle(aimTab, "AimLock", "Захват цели")
+createToggle(aimTab, "AimNearCrosshair", "Цель: к прицелу")
 createToggle(aimTab, "MoveAim", "Двигать AIM", function()
 	setAiming(false)
 	refreshAimButton()
@@ -698,9 +665,11 @@ end)
 local partBtn = gridButton(aimTab, "Цель: " .. aimOptions.Parts[aimOptions.PartIndex], C.btn)
 partBtn.Activated:Connect(function()
 	aimOptions.PartIndex = aimOptions.PartIndex % #aimOptions.Parts + 1
+	lockedChar = nil
 	partBtn.Text = "Цель: " .. aimOptions.Parts[aimOptions.PartIndex]
 end)
 
+-- КНОПКА: вернуть AIM в исходное положение
 local resetAimBtn = gridButton(aimTab, "↺ AIM на место", Color3.fromRGB(92, 68, 215))
 resetAimBtn.Activated:Connect(function()
 	aimBtn.Position = AIM_BTN_DEFAULT
@@ -780,6 +749,7 @@ resetAimBtn2.Activated:Connect(function()
 	aimBtn.Position = AIM_BTN_DEFAULT
 end)
 
+-- Если аим «косит» — попробуй другой метод (в игре со своей камерой отличается)
 local methodBtn = gridButton(menuTab, "", C.btn)
 local function refreshMethodBtn()
 	methodBtn.Text = "Метод аима: " .. (aimMethod == 1 and "1 (как оригинал)" or "2 (после камеры)")
@@ -790,6 +760,11 @@ methodBtn.Activated:Connect(function()
 	refreshMethodBtn()
 end)
 createToggle(menuTab, "AimFPSSmooth", "Плавность по FPS")
+createSlider(menuTab, "Размер кнопки AIM", 50, 110, settings.AimBtnSize, function(v)
+	settings.AimBtnSize = v
+	aimBtn.Size = UDim2.fromOffset(v, v)
+	clampToScreen(aimBtn)
+end)
 createSlider(menuTab, "Размер меню, %", 60, 120, settings.MenuScale, function(v)
 	settings.MenuScale = v
 	uiScale.Scale = v / 100
@@ -806,85 +781,50 @@ local function getTargetPart(character)
 	return character:FindFirstChild("HumanoidRootPart") or character.PrimaryPart or character:FindFirstChild("Head")
 end
 
-local function isValidAimPlayer(player)
-	if not player or player == LocalPlayer or not player.Parent then
-		return false
-	end
-	if settings.TeamCheck and isTeammate(player) then
-		return false
-	end
-	local char = player.Character
-	if not char then
-		return false
-	end
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	local root = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
-	if not hum or not root or hum.Health <= 0 then
-		return false
-	end
-	return getTargetPart(char) ~= nil
-end
-
--- Ищет игрока, ближайшего к центру экрана (прицелу) по экранным пикселям, без учёта дистанции в мире
-local function findClosestToCrosshair()
-	if not Camera then return nil end
+local function getAimTarget()
+	local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+	if not myRoot then return nil end
 
 	local viewport = Camera.ViewportSize
-	local center = Vector2.new(viewport.X * 0.5, viewport.Y * 0.5)
-	local bestPlayer = nil
-	local bestScreenDist = math.huge
+	local center = Vector2.new(viewport.X / 2, viewport.Y / 2)
+	local best, bestScore = nil, math.huge
 
 	for _, player in ipairs(Players:GetPlayers()) do
-		if isValidAimPlayer(player) then
-			local char = player.Character
-			local part = getTargetPart(char)
-			local sp, onScreen = Camera:WorldToViewportPoint(part.Position)
-			if onScreen and sp.Z > 0 then
+		local char = player ~= LocalPlayer and player.Character
+		if char then
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			local root = char:FindFirstChild("HumanoidRootPart")
+			local part = hum and root and hum.Health > 0 and getTargetPart(char)
+			if part then
+				local sp, onScreen = Camera:WorldToViewportPoint(part.Position)
 				local screenDist = (Vector2.new(sp.X, sp.Y) - center).Magnitude
-				if screenDist <= aimOptions.FOV and screenDist < bestScreenDist then
-					bestScreenDist = screenDist
-					bestPlayer = player
-				end
-			end
-		end
-	end
-
-	return bestPlayer
-end
-
-local function getAimTarget()
-	if not Camera then
-		clearLockedTarget()
-		return nil
-	end
-
-	if settings.HardLock then
-		if lockedPlayer ~= nil then
-			if isValidAimPlayer(lockedPlayer) then
-				local part = getTargetPart(lockedPlayer.Character)
-				if part then
-					local _, onScreen = Camera:WorldToViewportPoint(part.Position)
-					if onScreen then
-						return part
+				if onScreen and screenDist <= aimOptions.FOV then
+					local score = settings.AimNearCrosshair and screenDist or (myRoot.Position - part.Position).Magnitude
+					if score < bestScore then
+						bestScore = score
+						best = part
 					end
 				end
 			end
-			-- Текущий залоченный игрок умер, вышел или сменил команду — сбрасываем лок и выбираем нового ближайшего к центру
-			clearLockedTarget()
 		end
-
-		lockedPlayer = findClosestToCrosshair()
-		if lockedPlayer and lockedPlayer.Character then
-			return getTargetPart(lockedPlayer.Character)
-		end
-		return nil
 	end
+	return best
+end
 
-	local closest = findClosestToCrosshair()
-	if closest and closest.Character then
-		return getTargetPart(closest.Character)
-	end
-	return nil
+-- держим ли ещё захваченную цель (жива, рядом с прицелом — с запасом ×1.6)
+local function getLockedPart()
+	local char = lockedChar
+	if not char or not char.Parent then return nil end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return nil end
+	local part = getTargetPart(char)
+	if not part then return nil end
+	local sp = Camera:WorldToViewportPoint(part.Position)
+	if sp.Z <= 0 then return nil end
+	local viewport = Camera.ViewportSize
+	local d = (Vector2.new(sp.X, sp.Y) - Vector2.new(viewport.X / 2, viewport.Y / 2)).Magnitude
+	if d > aimOptions.FOV * 1.6 then return nil end
+	return part
 end
 
 local function isValidNPC(model)
@@ -901,10 +841,54 @@ local BONES = {
 	{ "UpperTorso", "RightUpperArm" }, { "RightUpperArm", "RightLowerArm" }, { "RightLowerArm", "RightHand" },
 	{ "LowerTorso", "LeftUpperLeg" }, { "LeftUpperLeg", "LeftLowerLeg" }, { "LeftLowerLeg", "LeftFoot" },
 	{ "LowerTorso", "RightUpperLeg" }, { "RightUpperLeg", "RightLowerLeg" }, { "RightLowerLeg", "RightFoot" },
+	-- R6
 	{ "Head", "Torso" }, { "Torso", "Left Arm" }, { "Torso", "Right Arm" },
 	{ "Torso", "Left Leg" }, { "Torso", "Right Leg" },
 }
 local MAX_LINES = 14
+
+local highlightsFolder = Instance.new("Folder")
+highlightsFolder.Name = "LocalHighlights"
+highlightsFolder.Parent = workspace
+
+local espCounter = 0
+
+local function getRainbowColor(offset)
+	local hue = ((os.clock() * 0.65) + (offset or 0)) % 1
+	return Color3.fromHSV(hue, 0.9, 1)
+end
+
+-- «Невидимка» (зелье бога): сначала смотрим атрибут персонажа, который выставляет сервер,
+-- потом — эвристика по прозрачности частей (как в твоём скрипте)
+local function isCharacterInvisible(char)
+	if not char or not char.Parent then return false end
+	if char:GetAttribute("Invisible") or char:GetAttribute("GodMode") then return true end
+	local total, invisible = 0, 0
+	for _, desc in ipairs(char:GetDescendants()) do
+		if desc:IsA("BasePart") and desc.Name ~= "HumanoidRootPart" then
+			total += 1
+			if desc.Transparency >= 0.85 or desc.LocalTransparencyModifier >= 0.85 then
+				invisible += 1
+			end
+		elseif desc:IsA("Decal") or desc:IsA("Texture") then
+			if desc.Transparency >= 0.85 then invisible += 0.5 end
+		end
+	end
+	return total > 0 and (invisible / total) >= 0.65
+end
+
+local function syncHighlight(hl, char, enabled, color)
+	if not hl then return end
+	if not enabled or not char or not char.Parent then
+		hl.Enabled = false
+		if hl.Adornee ~= nil then hl.Adornee = nil end
+		return
+	end
+	if hl.Adornee ~= char then hl.Adornee = char end
+	hl.FillColor = color
+	hl.OutlineColor = color
+	hl.Enabled = true
+end
 
 local function newLine()
 	local line = Instance.new("Frame")
@@ -931,7 +915,8 @@ local function drawLine(line, a, b, color, thickness)
 end
 
 local function createESPData()
-	local d = { lines = {} }
+	espCounter += 1
+	local d = { lines = {}, idx = espCounter }
 	d.tracer = newLine()
 
 	d.label = Instance.new("TextLabel")
@@ -954,6 +939,23 @@ local function createESPData()
 	d.boxFill.BorderSizePixel = 0
 	d.boxFill.Parent = d.box
 	d.box.Parent = overlay
+
+	d.modLabel = Instance.new("TextLabel")
+	d.modLabel.BackgroundTransparency = 1
+	d.modLabel.TextStrokeTransparency = 0
+	d.modLabel.TextSize = 14
+	d.modLabel.Font = Enum.Font.GothamBlack
+	d.modLabel.Text = "MOD"
+	d.modLabel.Size = UDim2.fromOffset(70, 18)
+	d.modLabel.Visible = false
+	d.modLabel.Parent = overlay
+
+	d.highlight = Instance.new("Highlight")
+	d.highlight.FillTransparency = 0.55
+	d.highlight.OutlineTransparency = 0
+	d.highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	d.highlight.Enabled = false
+	d.highlight.Parent = highlightsFolder
 	return d
 end
 
@@ -961,6 +963,9 @@ local function hideData(d)
 	d.tracer.Visible = false
 	d.label.Visible = false
 	d.box.Visible = false
+	d.modLabel.Visible = false
+	d.highlight.Enabled = false
+	d.highlight.Adornee = nil
 	for _, l in ipairs(d.lines) do l.Visible = false end
 end
 
@@ -969,6 +974,8 @@ local function destroyData(d)
 	d.tracer:Destroy()
 	d.label:Destroy()
 	d.box:Destroy()
+	d.modLabel:Destroy()
+	d.highlight:Destroy()
 	for _, l in ipairs(d.lines) do l:Destroy() end
 end
 
@@ -979,7 +986,7 @@ local function updateSkeleton(char, d, color)
 		return
 	end
 	while #lines < MAX_LINES do
-		lines[#lines + 1] = newLine()
+		lines[#lines + 1] = newLine() -- линии создаются только когда скелет включён
 	end
 	local idx = 1
 	for _, pair in ipairs(BONES) do
@@ -1029,10 +1036,24 @@ local function updateEntity(d, char, color, displayName, isNPC)
 		return
 	end
 
+	-- Невидимки (MOD): проверяем раз в 0.4 с, а не каждый кадр (экономим телефон)
+	local isInvis = false
+	if settings.AdminCheck then
+		local now = os.clock()
+		if now - (d.invisT or 0) > 0.4 then
+			d.invisT = now
+			d.invis = isCharacterInvisible(char)
+		end
+		isInvis = d.invis == true
+	end
+	if isInvis then color = getRainbowColor(d.idx * 0.17) end
+
 	d.tracer.BackgroundColor3 = color
 	d.label.TextColor3 = color
 	d.boxStroke.Color = color
 	d.boxFill.BackgroundColor3 = color
+
+	syncHighlight(d.highlight, char, settings.Chams, color)
 
 	updateSkeleton(char, d, color)
 
@@ -1046,6 +1067,15 @@ local function updateEntity(d, char, color, displayName, isNPC)
 	end
 
 	local rp, onScreen = Camera:WorldToViewportPoint(root.Position)
+
+	if isInvis and onScreen then
+		d.modLabel.TextColor3 = getRainbowColor(d.idx * 0.25)
+		d.modLabel.Position = UDim2.fromOffset(tl and ((tl.X + br.X) * 0.5 - 35) or (rp.X - 35), tl and (tl.Y - 46) or (rp.Y - 56))
+		d.modLabel.Visible = true
+	else
+		d.modLabel.Visible = false
+	end
+
 	if onScreen and (settings.Tracers or settings.Names or settings.Distance) then
 		if settings.Tracers then
 			local vs = Camera.ViewportSize
@@ -1081,11 +1111,9 @@ local npcESP = {}
 local npcList = {}
 local lastNPCScan = 0
 local visualsWereOn = false
+local lastLightApply = 0
 
 Players.PlayerRemoving:Connect(function(player)
-	if player == lockedPlayer then
-		clearLockedTarget()
-	end
 	destroyData(playerESP[player])
 	playerESP[player] = nil
 end)
@@ -1100,6 +1128,7 @@ local function scanNPCs()
 			if not npcESP[obj] then npcESP[obj] = createESPData() end
 		end
 	end
+	-- чистим данные удалённых/умерших ботов (чтобы не копился мусор)
 	for obj, d in pairs(npcESP) do
 		if not found[obj] then
 			destroyData(d)
@@ -1117,6 +1146,15 @@ end
 local function onStep(dt)
 	if not Camera then return end
 
+	-- освещение: переприменяем раз в 0.5 с, если игра его сбрасывает
+	local nowL = os.clock()
+	if nowL - lastLightApply > 0.5 then
+		lastLightApply = nowL
+		if settings.NoFog then applyNoFog(true) end
+		if settings.FullBright then applyFullBright(true) end
+	end
+
+	-- FOV-круг
 	if settings.DrawFOV then
 		fovCircle.Size = UDim2.fromOffset(aimOptions.FOV * 2, aimOptions.FOV * 2)
 		fovCircle.Visible = true
@@ -1124,30 +1162,28 @@ local function onStep(dt)
 		fovCircle.Visible = false
 	end
 
+	-- Аим
 	if settings.AimBot and isAiming then
-		local target = getAimTarget()
+		local target = settings.AimLock and getLockedPart() or nil
+		if not target then
+			target = getAimTarget()
+			lockedChar = (settings.AimLock and target) and target.Parent or nil
+		end
 		if target then
 			local goal = CFrame.new(Camera.CFrame.Position, target.Position)
-			if settings.HardLock then
-				-- Жёсткая фиксация на выбранной цели без «соскакивания» на других игроков
-				local alpha = math.clamp(1 / math.max(1, aimOptions.Smoothness), 0.15, 1)
-				if settings.AimFPSSmooth then
-					alpha = 1 - (1 - alpha) ^ (math.clamp(dt or 1 / 60, 0, 0.1) * 60)
-				end
-				Camera.CFrame = Camera.CFrame:Lerp(goal, alpha)
-			else
-				local alpha = math.clamp(1 / math.max(1, aimOptions.Smoothness), 0.05, 1)
-				if settings.AimFPSSmooth then
-					alpha = 1 - (1 - alpha) ^ (math.clamp(dt or 1 / 60, 0, 0.1) * 60)
-				end
-				Camera.CFrame = Camera.CFrame:Lerp(goal, alpha)
+			local alpha = math.clamp(1 / math.max(1, aimOptions.Smoothness), 0.05, 1)
+			if settings.AimFPSSmooth then
+				-- одинаковая скорость наводки на 30, 60 и 120 FPS
+				alpha = 1 - (1 - alpha) ^ (math.clamp(dt or 1 / 60, 0, 0.1) * 60)
 			end
+			Camera.CFrame = Camera.CFrame:Lerp(goal, alpha)
 		end
-	elseif lockedPlayer ~= nil then
-		clearLockedTarget()
+	else
+		lockedChar = nil
 	end
 
-	local visualsOn = settings.ESP or settings.Skeleton or settings.Tracers or settings.Names or settings.Distance
+	-- ESP: если ничего визуального не включено — не тратим ресурсы телефона
+	local visualsOn = settings.ESP or settings.Chams or settings.AdminCheck or settings.Skeleton or settings.Tracers or settings.Names or settings.Distance
 	if not visualsOn then
 		if visualsWereOn then
 			hideAllESP()
@@ -1166,12 +1202,6 @@ local function onStep(dt)
 				d = createESPData()
 				playerESP[player] = d
 			end
-
-			if settings.TeamCheck and isTeammate(player) then
-				hideData(d)
-				continue
-			end
-
 			local char = player.Character
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			if char and hum and hum.Health > 0 then
@@ -1204,6 +1234,7 @@ local function onStep(dt)
 	end
 end
 
+-- Два способа запуска (переключаются в меню: вкладка «Меню» → «Метод аима»)
 RunService.RenderStepped:Connect(function(dt)
 	if aimMethod == 1 then onStep(dt) end
 end)
