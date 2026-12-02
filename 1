@@ -32,6 +32,7 @@ local settings = {
 	ESP = false,
 	Chams = false,
 	AdminCheck = false,
+	TeamCheck = false,
 	Skeleton = false,
 	Tracers = false,
 	Names = false,
@@ -131,6 +132,14 @@ local function getESPColor()
 		return Color3.fromHSV((h + settings.ESPColorShift / 360) % 1, math.clamp(s, 0.2, 1), math.clamp(v, 0.35, 1))
 	end
 	return base
+end
+
+local function isSameTeam(player)
+	if not settings.TeamCheck or not player then return false end
+	if LocalPlayer.Team ~= nil and player.Team ~= nil then
+		return LocalPlayer.Team == player.Team
+	end
+	return false
 end
 
 -- ===================== ВСПОМОГАТЕЛЬНОЕ ДЛЯ UI =====================
@@ -623,6 +632,7 @@ end)
 createToggle(visualTab, "ESP", "Боксы")
 createToggle(visualTab, "Chams", "Свечение")
 createToggle(visualTab, "AdminCheck", "Невидимки (MOD)")
+createToggle(visualTab, "TeamCheck", "Team Check")
 createToggle(visualTab, "Skeleton", "Скелет")
 createToggle(visualTab, "Tracers", "Трейсеры")
 createToggle(visualTab, "Names", "Имена")
@@ -790,7 +800,7 @@ local function getAimTarget()
 	local best, bestScore = nil, math.huge
 
 	for _, player in ipairs(Players:GetPlayers()) do
-		local char = player ~= LocalPlayer and player.Character
+		local char = (player ~= LocalPlayer and not isSameTeam(player)) and player.Character
 		if char then
 			local hum = char:FindFirstChildOfClass("Humanoid")
 			local root = char:FindFirstChild("HumanoidRootPart")
@@ -815,6 +825,8 @@ end
 local function getLockedPart()
 	local char = lockedChar
 	if not char or not char.Parent then return nil end
+	local owner = Players:GetPlayerFromCharacter(char)
+	if owner and isSameTeam(owner) then return nil end
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	if not hum or hum.Health <= 0 then return nil end
 	local part = getTargetPart(char)
@@ -1202,7 +1214,7 @@ local function onStep(dt)
 				d = createESPData()
 				playerESP[player] = d
 			end
-			local char = player.Character
+			local char = not isSameTeam(player) and player.Character or nil
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			if char and hum and hum.Health > 0 then
 				updateEntity(d, char, color, player.Name, false)
