@@ -125,6 +125,27 @@ local function applyFullBright(state)
 	end)
 end
 
+local isEnforcingFullBright = false
+local function enforceFullBrightIfNeeded()
+	if not settings.FullBright or isEnforcingFullBright then return end
+	if Lighting.Ambient ~= Color3.fromRGB(255, 255, 255)
+		or Lighting.OutdoorAmbient ~= Color3.fromRGB(255, 255, 255)
+		or Lighting.GlobalShadows ~= false
+		or Lighting.Brightness ~= 2
+		or Lighting.ClockTime ~= 14
+	then
+		isEnforcingFullBright = true
+		applyFullBright(true)
+		isEnforcingFullBright = false
+	end
+end
+
+Lighting.Changed:Connect(function()
+	if settings.FullBright then
+		enforceFullBrightIfNeeded()
+	end
+end)
+
 local function getESPColor()
 	local base = (paletteColors[settings.ESPColorIndex] or paletteColors[1]).color
 	if settings.ESPColorShift ~= 0 then
@@ -1158,12 +1179,12 @@ end
 local function onStep(dt)
 	if not Camera then return end
 
-	-- освещение: переприменяем раз в 0.5 с, если игра его сбрасывает
+	-- освещение: переприменяем раз в 0.5 с и при изменениях Lighting, если игра его сбрасывает
 	local nowL = os.clock()
 	if nowL - lastLightApply > 0.5 then
 		lastLightApply = nowL
 		if settings.NoFog then applyNoFog(true) end
-		if settings.FullBright then applyFullBright(true) end
+		if settings.FullBright then enforceFullBrightIfNeeded() end
 	end
 
 	-- FOV-круг
