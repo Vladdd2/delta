@@ -117,7 +117,7 @@ local botNotifyConfig = {
 
 local memeConfig = {
 	UseTextMeme = true,
-	ImageId = "" -- Оставь пустым для текстового мема или укажи рабочий rbxassetid://...
+	ImageId = ""
 }
 
 local killLogState = {
@@ -1148,6 +1148,7 @@ local hiddenPermanent = {}
 local lastFullScan = 0
 
 local function getAnchor(obj)
+	if not obj or not obj.Parent then return nil end
 	if obj:IsA("BasePart") then return obj end
 	if obj:IsA("Model") then return obj:FindFirstChild("HumanoidRootPart") or obj.PrimaryPart or obj:FindFirstChild("Root") or obj:FindFirstChildWhichIsA("BasePart") end
 	return nil
@@ -1288,17 +1289,56 @@ local function destroyESP(d)
 	d.tracer:Destroy(); d.label:Destroy(); d.box:Destroy()
 end
 
+local function clearESPKey(key)
+	local d = espCache[key]
+	if d then
+		destroyESP(d)
+		espCache[key] = nil
+	end
+end
+
+local function bindPlayerESP(plr)
+	if plr == LocalPlayer then return end
+	plr.CharacterRemoving:Connect(function()
+		clearESPKey(plr)
+	end)
+	plr.CharacterAdded:Connect(function(char)
+		clearESPKey(plr)
+		local hum = char:WaitForChild("Humanoid", 5)
+		if hum then
+			hum.Died:Connect(function()
+				clearESPKey(plr)
+			end)
+		end
+	end)
+	if plr.Character then
+		local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+		if hum then
+			hum.Died:Connect(function()
+				clearESPKey(plr)
+			end)
+		end
+	end
+end
+
+for _, plr in ipairs(Players:GetPlayers()) do
+	bindPlayerESP(plr)
+end
+Players.PlayerAdded:Connect(bindPlayerESP)
+Players.PlayerRemoving:Connect(clearESPKey)
+
 local function renderEntity(key, obj, prefix, color, showMod, minDist, maxDist, hpText, hideWhenAimed)
-	if isLocalCharacter(obj) or isExcluded(obj) then return end
-	local anchor = getAnchor(obj); if not anchor or not obj.Parent then return end
+	if isLocalCharacter(obj) or isExcluded(obj) then clearESPKey(key); return end
+	local anchor = getAnchor(obj)
+	if not anchor or not obj.Parent or not Camera then clearESPKey(key); return end
 	local dist = (Camera.CFrame.Position - anchor.Position).Magnitude
-	if dist < minDist or dist > maxDist then return end
+	if dist < minDist or dist > maxDist then clearESPKey(key); return end
 
 	local topLeft, bottomRight = getBoundsBox(obj)
 	if hideWhenAimed and topLeft and bottomRight then
 		local center = Vector2.new(Camera.ViewportSize.X * 0.5, Camera.ViewportSize.Y * 0.5)
 		if center.X >= topLeft.X - 6 and center.X <= bottomRight.X + 6 and center.Y >= topLeft.Y - 6 and center.Y <= bottomRight.Y + 6 then
-			if espCache[key] then destroyESP(espCache[key]); espCache[key] = nil end
+			clearESPKey(key)
 			return
 		end
 	end
@@ -1376,8 +1416,16 @@ renderConnection = RunService.RenderStepped:Connect(function(dt)
 
 	local pColor = getPaletteColor(settings.PlayerColorIndex)
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr == LocalPlayer or not plr.Character then continue end
-		activeKeys[plr] = true; renderEntity(plr, plr.Character, "", pColor, true, worldESPConfig.MinPlayerHideDist, 5000, nil, false)
+		if plr == LocalPlayer then continue end
+		local char = plr.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local root = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
+		if not char or not char.Parent or not hum or hum.Health <= 0 or not root then
+			clearESPKey(plr)
+			continue
+		end
+		activeKeys[plr] = true
+		renderEntity(plr, char, "", pColor, true, worldESPConfig.MinPlayerHideDist, 5000, nil, false)
 	end
 
 	if settings.MobESP then
