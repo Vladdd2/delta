@@ -13,6 +13,8 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Lighting = game:GetService("Lighting")
+local TweenService = game:GetService("TweenService")
+local TextChatService = game:GetService("TextChatService")
 
 local LocalPlayer = Players.LocalPlayer
 local playerGui = LocalPlayer:WaitForChild("PlayerGui")
@@ -23,10 +25,17 @@ workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
 end)
 
 -- ===================== НАСТРОЙКИ ПО УМОЛЧАНИЮ =====================
-local MENU_BTN_DEFAULT = UDim2.new(1, -64, 0, 60)      -- исходное место кнопки меню
-local AIM_BTN_DEFAULT = UDim2.new(1, -130, 0.5, -35)   -- исходное место кнопки AIM
-local NPC_CONTAINER = workspace                         -- где лежат боты/боссы (например workspace.Bots)
-local NPC_SCAN_INTERVAL = 1                             -- как часто искать ботов (сек)
+local MENU_BTN_DEFAULT = UDim2.new(1, -64, 0, 60)
+local AIM_BTN_DEFAULT = UDim2.new(1, -130, 0.5, -35)
+local NPC_CONTAINER = workspace
+local NPC_SCAN_INTERVAL = 4.0
+local MAX_HIGHLIGHTS = 6
+local MAX_WORLD_ENTITIES = 60
+local MAX_WORLD_DIST = 320
+local MAX_BOT_DIST = 1200
+local DWELL_HIDE_SECONDS = 2.0
+local BOX_DWELL_RADIUS = 12
+local CORPSE_DWELL_RADIUS = 10
 
 local settings = {
 	ESP = false,
@@ -38,21 +47,30 @@ local settings = {
 	Names = false,
 	Distance = false,
 	MobESP = false,
+	ContainerESP = false,
+	LootESP = false,
+	CorpseESP = false,
+	BotSpawnNotify = true,
+	LongKillMeme = true,
+	BotAim = true,
 	AimBot = false,
+	NoRecoil = false,
+	RecoilStrength = 6,
 	DrawFOV = false,
-	AimToggleMode = false, -- false = удержание, true = нажал/нажал
-	AimFPSSmooth = true,   -- сглаживание аима не зависит от FPS
-	AimLock = true,        -- «залипание» на цели, пока держишь кнопку AIM
-	AimNearCrosshair = false, -- false = ближайший по дистанции (как в оригинале), true = ближайший к прицелу
+	AimToggleMode = false,
+	AimFPSSmooth = true,
+	AimLock = true,
+	AimNearCrosshair = false,
 	AimBtnSize = 70,
-	MoveAim = false,       -- режим перемещения кнопки AIM (работает и при закрытом меню)
+	MoveAim = false,
 	NoFog = false,
 	FullBright = false,
 	MusicLooped = true,
 	MusicVolume = 5,
 	ESPColorIndex = 1,
 	ESPColorShift = 0,
-	MenuScale = 100, -- в процентах
+	MenuScale = 100,
+	MemeKillDistance = 150,
 }
 
 local aimOptions = {
@@ -76,6 +94,18 @@ local paletteColors = {
 	{ name = "Розовый", color = Color3.fromRGB(255, 95, 190) },
 	{ name = "Белый", color = Color3.fromRGB(245, 248, 255) },
 }
+
+local worldKeywords = {
+	Excluded = { "ghost", "barrel", "hitbox", "wasteland pants", "wasteland_pants", "wastelandpants" },
+	Bot = { "ocupant", "occupant", "soldier", "sniper", "bandit", "wasteland", "guard", "raider", "bot", "ai", "boss" },
+	Container = { "crate", "chest", "box", "container", "safe", "locker", "bag", "stash", "case", "ящик", "сейф" },
+	Loot = { "ai-2", "ai2", "medkit", "bandage", "mag", "magazine", "ammo", "pill", "morphine", "key", "battery", "scrap" },
+	Corpse = { "corpse", "dead", "ragdoll", "remains", "труп" },
+}
+
+local knownBotTypes, botShowFilter, botNotifyFilter = {}, {}, {}
+local knownBoxTypes, boxShowFilter = {}, {}
+local knownLootTypes, lootShowFilter = {}, {}
 
 -- ===================== МИР (туман / яркость) =====================
 local originalLighting = {
@@ -163,6 +193,24 @@ local function isSameTeam(player)
 	return false
 end
 
+local function hasKeyword(str, list)
+	local s = string.lower(str or "")
+	for _, kw in ipairs(list) do
+		if string.find(s, kw, 1, true) then return true end
+	end
+	return false
+end
+
+local function isIgnoredCorpseBody(name)
+	local s = string.lower(name or "")
+	return s == "body" or string.find(s, "corpse%s*body") ~= nil or string.find(s, "%[corpse%]%s*body") ~= nil
+end
+
+local function isFilterEnabled(filterMap, key)
+	local v = filterMap[key]
+	return v == nil and true or v
+end
+
 -- ===================== ВСПОМОГАТЕЛЬНОЕ ДЛЯ UI =====================
 local C = {
 	bg = Color3.fromRGB(21, 22, 28),
@@ -197,9 +245,8 @@ local function isPress(input)
 		or input.UserInputType == Enum.UserInputType.MouseButton1
 end
 
-local screenGui -- создаётся ниже, объявлен заранее, чтобы его видели функции выше
+local screenGui
 
--- Не даём кнопке/окну уехать за экран (иначе их не достать)
 local function clampToScreen(obj, scaleDiv)
 	if not screenGui then return end
 	local vs = screenGui.AbsoluteSize
@@ -214,8 +261,6 @@ local function clampToScreen(obj, scaleDiv)
 	end
 end
 
--- Перетаскивание пальцем. canDrag — функция, разрешающая перетаскивание.
--- onTap — короткое нажатие без движения. scaleObj — UIScale цели (если есть).
 local function makeDraggable(handle, target, canDrag, onTap, scaleObj)
 	local activeInput, startPos, startTarget, moved
 	handle.InputBegan:Connect(function(input)
@@ -263,7 +308,6 @@ screenGui.DisplayOrder = 50
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = playerGui
 
--- слой для ESP (не перехватывает касания)
 local overlay = Instance.new("Frame")
 overlay.Size = UDim2.fromScale(1, 1)
 overlay.BackgroundTransparency = 1
@@ -278,6 +322,182 @@ fovCircle.Visible = false
 addStroke(fovCircle, WHITE, 1.2)
 addCorner(fovCircle, 999)
 fovCircle.Parent = overlay
+
+-- Выпадающее меню фильтров (боты / оповещения / боксы / лут)
+local filterPopup = Instance.new("ScrollingFrame")
+filterPopup.Size = UDim2.fromOffset(220, 175)
+filterPopup.Position = UDim2.new(0.5, -110, 0.5, -87)
+filterPopup.BackgroundColor3 = Color3.fromRGB(24, 26, 35)
+filterPopup.BorderSizePixel = 0
+filterPopup.ScrollBarThickness = 4
+filterPopup.Visible = false
+filterPopup.ZIndex = 95
+addCorner(filterPopup, 9)
+addStroke(filterPopup, C.accent, 1.4)
+filterPopup.Parent = screenGui
+
+local filterLayout = Instance.new("UIListLayout")
+filterLayout.Padding = UDim.new(0, 4)
+filterLayout.SortOrder = Enum.SortOrder.LayoutOrder
+filterLayout.Parent = filterPopup
+
+local function openFilterPopup(titleText, knownMap, filterMap)
+	for _, ch in ipairs(filterPopup:GetChildren()) do
+		if ch:IsA("TextButton") or ch:IsA("TextLabel") then ch:Destroy() end
+	end
+	local head = Instance.new("TextButton")
+	head.Size = UDim2.new(1, -8, 0, 24)
+	head.LayoutOrder = 0
+	head.BackgroundColor3 = Color3.fromRGB(44, 32, 36)
+	head.TextColor3 = WHITE
+	head.Font = Enum.Font.GothamBold
+	head.TextSize = 11
+	head.Text = "✕ " .. titleText
+	head.ZIndex = 96
+	addCorner(head, 6)
+	head.Parent = filterPopup
+	head.Activated:Connect(function() filterPopup.Visible = false end)
+
+	local keys = {}
+	for k in pairs(knownMap) do keys[#keys + 1] = k end
+	table.sort(keys)
+
+	local order = 1
+	for _, k in ipairs(keys) do
+		local active = isFilterEnabled(filterMap, k)
+		local row = Instance.new("TextButton")
+		row.Size = UDim2.new(1, -8, 0, 26)
+		row.LayoutOrder = order
+		order += 1
+		row.BackgroundColor3 = active and C.on or C.btn
+		row.TextColor3 = WHITE
+		row.Font = Enum.Font.GothamBold
+		row.TextSize = 10
+		row.TextTruncate = Enum.TextTruncate.AtEnd
+		row.Text = (active and "[✓] " or "[ ] ") .. k
+		row.ZIndex = 96
+		addCorner(row, 6)
+		row.Parent = filterPopup
+		row.Activated:Connect(function()
+			local nextVal = not isFilterEnabled(filterMap, k)
+			filterMap[k] = nextVal
+			row.BackgroundColor3 = nextVal and C.on or C.btn
+			row.Text = (nextVal and "[✓] " or "[ ] ") .. k
+		end)
+	end
+	filterPopup.CanvasSize = UDim2.fromOffset(0, (order + 1) * 30)
+	filterPopup.Visible = true
+end
+
+-- ---- Мем за дальний килл ----
+local memePanel = Instance.new("Frame")
+memePanel.Size = UDim2.fromOffset(250, 175)
+memePanel.Position = UDim2.new(0, -270, 1, -190)
+memePanel.BackgroundColor3 = Color3.fromRGB(16, 17, 23)
+memePanel.BorderSizePixel = 0
+memePanel.ClipsDescendants = true
+memePanel.ZIndex = 80
+addCorner(memePanel, 10)
+addStroke(memePanel, Color3.fromRGB(255, 65, 65), 1.6)
+memePanel.Parent = screenGui
+
+local memeDistLabel = Instance.new("TextLabel")
+memeDistLabel.Size = UDim2.new(1, -10, 0, 20)
+memeDistLabel.Position = UDim2.fromOffset(5, 4)
+memeDistLabel.BackgroundTransparency = 1
+memeDistLabel.Text = "КИЛЛ ДАЛЕКО!"
+memeDistLabel.TextColor3 = Color3.fromRGB(255, 215, 60)
+memeDistLabel.Font = Enum.Font.GothamBlack
+memeDistLabel.TextSize = 11
+memeDistLabel.ZIndex = 82
+memeDistLabel.Parent = memePanel
+
+local memeTop = Instance.new("TextLabel")
+memeTop.Size = UDim2.new(1, -10, 0, 32)
+memeTop.Position = UDim2.fromOffset(5, 28)
+memeTop.BackgroundTransparency = 1
+memeTop.Text = "БРАТАН"
+memeTop.TextColor3 = WHITE
+memeTop.TextStrokeTransparency = 0
+memeTop.Font = Enum.Font.GothamBlack
+memeTop.TextSize = 26
+memeTop.ZIndex = 82
+memeTop.Parent = memePanel
+
+local memeBottom = Instance.new("TextLabel")
+memeBottom.Size = UDim2.new(1, -10, 0, 68)
+memeBottom.Position = UDim2.new(0, 5, 1, -76)
+memeBottom.BackgroundTransparency = 1
+memeBottom.Text = "МНЕ КАЖЕТСЯ\nЭТО НИХУЯ НЕ ЛЕГИТ"
+memeBottom.TextColor3 = WHITE
+memeBottom.TextStrokeTransparency = 0
+memeBottom.Font = Enum.Font.GothamBlack
+memeBottom.TextSize = 17
+memeBottom.ZIndex = 82
+memeBottom.Parent = memePanel
+
+local memeActiveUntil = 0
+local function triggerMemeAlert(dist)
+	if not settings.LongKillMeme then return end
+	memeDistLabel.Text = string.format("КИЛЛ НА %d МЕТРОВ!", math.floor(dist))
+	memeActiveUntil = os.clock() + 4.5
+	TweenService:Create(memePanel, TweenInfo.new(0.4, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+		Position = UDim2.new(0, 14, 1, -190)
+	}):Play()
+	task.delay(4.5, function()
+		if os.clock() >= memeActiveUntil and memePanel.Parent then
+			TweenService:Create(memePanel, TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {
+				Position = UDim2.new(0, -270, 1, -190)
+			}):Play()
+		end
+	end)
+end
+
+-- ---- Тосты спавна ботов ----
+local toastContainer = Instance.new("Frame")
+toastContainer.Size = UDim2.new(0, 240, 1, -24)
+toastContainer.Position = UDim2.new(1, -252, 0, 12)
+toastContainer.BackgroundTransparency = 1
+toastContainer.ZIndex = 75
+toastContainer.Parent = screenGui
+
+local function showBotSpawnToast(botName)
+	if not settings.BotSpawnNotify then return end
+	if not isFilterEnabled(botNotifyFilter, botName) then return end
+	local toast = Instance.new("Frame")
+	toast.Size = UDim2.new(1, 0, 0, 48)
+	toast.Position = UDim2.new(1.35, 0, 0, 0)
+	toast.BackgroundColor3 = Color3.fromRGB(23, 25, 33)
+	toast.BorderSizePixel = 0
+	toast.ZIndex = 76
+	addCorner(toast, 9)
+	addStroke(toast, Color3.fromRGB(255, 165, 45), 1.3)
+	toast.Parent = toastContainer
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -14, 1, 0)
+	lbl.Position = UDim2.fromOffset(7, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = "СПАВН БОТА: " .. tostring(botName)
+	lbl.TextColor3 = Color3.fromRGB(255, 200, 110)
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 11
+	lbl.TextTruncate = Enum.TextTruncate.AtEnd
+	lbl.ZIndex = 77
+	lbl.Parent = toast
+
+	TweenService:Create(toast, TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+		Position = UDim2.new(0, 0, 0, 0)
+	}):Play()
+	task.delay(3.0, function()
+		if not toast.Parent then return end
+		local out = TweenService:Create(toast, TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {
+			Position = UDim2.new(1.35, 0, 0, 0)
+		})
+		out:Play()
+		out.Completed:Connect(function() toast:Destroy() end)
+	end)
+end
 
 -- ---- Кнопка меню ----
 local menuBtn = Instance.new("TextButton")
@@ -435,7 +655,6 @@ local worldTab = createTab("World", "Мир", 3)
 local musicTab = createTab("Music", "Музыка", 4)
 local menuTab = createTab("Menu", "Меню", 5)
 
--- Сетка 2 колонки для кнопок и переключателей (создаётся один раз на вкладку)
 local grids = {}
 local function getGrid(tab)
 	if grids[tab] then return grids[tab] end
@@ -515,7 +734,6 @@ local function createSlider(tab, text, min, max, current, callback)
 	label.ZIndex = 23
 	label.Parent = card
 
-	-- широкая прозрачная зона касания, чтобы удобно попадать пальцем
 	local hit = Instance.new("TextButton")
 	hit.Size = UDim2.new(1, 0, 0, 26)
 	hit.Position = UDim2.new(0, 0, 0, 16)
@@ -571,7 +789,7 @@ local function createSlider(tab, text, min, max, current, callback)
 	hit.InputBegan:Connect(function(input)
 		if isPress(input) then
 			activeInput = input
-			tab.ScrollingEnabled = false -- чтобы вкладка не скроллилась под пальцем
+			tab.ScrollingEnabled = false
 			fromX(input.Position.X)
 		end
 	end)
@@ -591,13 +809,12 @@ local function createSlider(tab, text, min, max, current, callback)
 end
 
 -- ===================== ЛОГИКА КНОПКИ AIM =====================
-local lockedChar = nil -- цель, на которую «залип» аим
-local aimMethod = 1 -- 1 = RenderStepped (как в оригинале), 2 = сразу после камеры Roblox
+local lockedChar = nil
+local aimMethod = 1
 local isAiming = false
 local aimInput = nil
 local YELLOW = Color3.fromRGB(255, 215, 60)
 
--- кнопку AIM можно двигать, если открыто меню ИЛИ включён переключатель «Двигать AIM»
 local function isEditingAim()
 	return frame.Visible or settings.MoveAim
 end
@@ -615,7 +832,7 @@ local function setAiming(v)
 end
 
 aimBtn.InputBegan:Connect(function(input)
-	if not isPress(input) or isEditingAim() then return end -- в режиме редактирования кнопка только двигается
+	if not isPress(input) or isEditingAim() then return end
 	aimInput = input
 	if settings.AimToggleMode then
 		setAiming(not isAiming)
@@ -632,16 +849,13 @@ UserInputService.InputEnded:Connect(function(input)
 end)
 
 makeDraggable(aimBtn, aimBtn, isEditingAim)
-
--- кнопка меню: тап = открыть/закрыть, тащишь = переместить
 makeDraggable(menuBtn, menuBtn, nil, function()
 	frame.Visible = not frame.Visible
+	if not frame.Visible then filterPopup.Visible = false end
 end)
-
--- окно меню таскается за шапку
 makeDraggable(header, frame, nil, nil, uiScale)
 
-closeBtn.Activated:Connect(function() frame.Visible = false end)
+closeBtn.Activated:Connect(function() frame.Visible = false; filterPopup.Visible = false end)
 
 frame:GetPropertyChangedSignal("Visible"):Connect(function()
 	if frame.Visible then setAiming(false) end
@@ -659,6 +873,23 @@ createToggle(visualTab, "Tracers", "Трейсеры")
 createToggle(visualTab, "Names", "Имена")
 createToggle(visualTab, "Distance", "Дистанция")
 createToggle(visualTab, "MobESP", "Боты ВХ")
+createToggle(visualTab, "ContainerESP", "Ящики/Боксы")
+createToggle(visualTab, "LootESP", "Лут")
+createToggle(visualTab, "CorpseESP", "Трупы")
+createToggle(visualTab, "BotSpawnNotify", "Спавн ботов")
+createToggle(visualTab, "LongKillMeme", "Мем килл")
+
+local fBotsBtn = gridButton(visualTab, "Фильтр ботов ▾", C.btn)
+fBotsBtn.Activated:Connect(function() openFilterPopup("Боты (ВХ)", knownBotTypes, botShowFilter) end)
+
+local fNotifyBtn = gridButton(visualTab, "Оповещения ▾", C.btn)
+fNotifyBtn.Activated:Connect(function() openFilterPopup("Оповещения ботов", knownBotTypes, botNotifyFilter) end)
+
+local fBoxBtn = gridButton(visualTab, "Фильтр боксов ▾", C.btn)
+fBoxBtn.Activated:Connect(function() openFilterPopup("Ящики/Боксы", knownBoxTypes, boxShowFilter) end)
+
+local fLootBtn = gridButton(visualTab, "Фильтр лута ▾", C.btn)
+fLootBtn.Activated:Connect(function() openFilterPopup("Лут (без ганов)", knownLootTypes, lootShowFilter) end)
 
 local colorBtn = gridButton(visualTab, "", C.btn)
 local colorStroke = addStroke(colorBtn, WHITE, 2)
@@ -676,12 +907,17 @@ createSlider(visualTab, "Сдвиг оттенка", 0, 360, settings.ESPColorSh
 	settings.ESPColorShift = v
 	colorStroke.Color = getESPColor()
 end)
+createSlider(visualTab, "Дистанция мема (м)", 50, 800, settings.MemeKillDistance, function(v)
+	settings.MemeKillDistance = v
+end)
 
 -- Аим
 createToggle(aimTab, "AimBot", "Аимбот", function(on)
 	if not on then setAiming(false) end
 	refreshAimButton()
 end)
+createToggle(aimTab, "BotAim", "Аим по ботам")
+createToggle(aimTab, "NoRecoil", "Анти-отдача")
 createToggle(aimTab, "AimToggleMode", "AIM-свитч", function()
 	setAiming(false)
 end)
@@ -700,7 +936,6 @@ partBtn.Activated:Connect(function()
 	partBtn.Text = "Цель: " .. aimOptions.Parts[aimOptions.PartIndex]
 end)
 
--- КНОПКА: вернуть AIM в исходное положение
 local resetAimBtn = gridButton(aimTab, "↺ AIM на место", Color3.fromRGB(92, 68, 215))
 resetAimBtn.Activated:Connect(function()
 	aimBtn.Position = AIM_BTN_DEFAULT
@@ -711,6 +946,9 @@ createSlider(aimTab, "Радиус FOV", 10, 500, aimOptions.FOV, function(v)
 end)
 createSlider(aimTab, "Плавность (больше = мягче)", 1, 20, aimOptions.Smoothness, function(v)
 	aimOptions.Smoothness = v
+end)
+createSlider(aimTab, "Сила анти-отдачи", 1, 10, settings.RecoilStrength, function(v)
+	settings.RecoilStrength = v
 end)
 
 -- Мир
@@ -780,7 +1018,6 @@ resetAimBtn2.Activated:Connect(function()
 	aimBtn.Position = AIM_BTN_DEFAULT
 end)
 
--- Если аим «косит» — попробуй другой метод (в игре со своей камерой отличается)
 local methodBtn = gridButton(menuTab, "", C.btn)
 local function refreshMethodBtn()
 	methodBtn.Text = "Метод аима: " .. (aimMethod == 1 and "1 (как оригинал)" or "2 (после камеры)")
@@ -804,7 +1041,100 @@ end)
 refreshAimButton()
 selectTab("Visual")
 
--- ===================== ЦЕЛИ / ESP =====================
+-- ===================== КИЛЛ-ЛОГ ПАРСЕР =====================
+local killLogState = { LastSig = "", LastT = 0 }
+
+local function isLocalKiller(killer)
+	local k = string.lower(killer or "")
+	local n = string.lower(LocalPlayer.Name or "")
+	local dn = string.lower(LocalPlayer.DisplayName or "")
+	return (n ~= "" and k == n) or (dn ~= "" and k == dn)
+end
+
+local function processKillMessage(raw)
+	if not settings.LongKillMeme or type(raw) ~= "string" or raw == "" then return end
+	local clean = string.gsub(raw, "<[^>]+>", "")
+	local victim, killer = string.match(clean, "([%w_%-%.]+)%s+killed%s+by%s+([%w_%-%.]+)")
+	if not killer then return end
+	local dist = tonumber(string.match(clean, "([%d%.]+)%s*meters?%s+away"))
+	if not dist or not isLocalKiller(killer) or dist < settings.MemeKillDistance then return end
+	local sig = tostring(victim) .. "|" .. tostring(killer) .. "|" .. tostring(math.floor(dist))
+	local now = os.clock()
+	if sig == killLogState.LastSig and (now - killLogState.LastT) < 2 then return end
+	killLogState.LastSig = sig
+	killLogState.LastT = now
+	triggerMemeAlert(dist)
+end
+
+pcall(function()
+	TextChatService.MessageReceived:Connect(function(msg)
+		if msg then processKillMessage(msg.Text or "") end
+	end)
+end)
+
+local watchedLabels = setmetatable({}, { __mode = "k" })
+local function hookKillLabel(lbl)
+	if not lbl:IsA("TextLabel") or watchedLabels[lbl] then return end
+	watchedLabels[lbl] = true
+	processKillMessage(lbl.Text)
+	lbl:GetPropertyChangedSignal("Text"):Connect(function()
+		processKillMessage(lbl.Text)
+	end)
+end
+
+playerGui.DescendantAdded:Connect(function(desc)
+	if desc:IsA("TextLabel") then
+		local t = string.lower(desc.Text or "")
+		if string.find(t, "killed by", 1, true) or string.find(t, "meters", 1, true) then
+			hookKillLabel(desc)
+		end
+	end
+end)
+
+-- ===================== ЦЕЛИ / МИРОВОЙ КЭШ =====================
+local npcList = {}
+local containerList = {}
+local lootList = {}
+local corpseList = {}
+local trackedSet = setmetatable({}, { __mode = "k" })
+local pendingQueue = {}
+local activeBotSeen = {}
+local dwellTimers = {}
+local hiddenPermanent = {}
+
+local function getAnchor(obj)
+	if not obj then return nil end
+	if obj:IsA("BasePart") then return obj end
+	if obj:IsA("Model") then
+		return obj:FindFirstChild("HumanoidRootPart") or obj.PrimaryPart or obj:FindFirstChild("Root") or obj:FindFirstChildWhichIsA("BasePart")
+	end
+	return nil
+end
+
+local function getHealth(model)
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	if hum then return hum.Health, hum.MaxHealth end
+	local hp = model:GetAttribute("Health") or model:GetAttribute("HP")
+	if type(hp) == "number" then return hp, (model:GetAttribute("MaxHealth") or 100) end
+	return nil, nil
+end
+
+local function makeSignature(obj, anchor)
+	if not anchor then return tostring(obj) end
+	local p = anchor.Position
+	return string.format("%s_%d_%d_%d", obj.Name, math.floor(p.X / 4), math.floor(p.Y / 4), math.floor(p.Z / 4))
+end
+
+local function isValidNPC(model)
+	if not model or not model:IsA("Model") then return false end
+	if model == LocalPlayer.Character or Players:GetPlayerFromCharacter(model) then return false end
+	if hasKeyword(model.Name, worldKeywords.Excluded) then return false end
+	local hp = select(1, getHealth(model))
+	if hp ~= nil and hp <= 0 then return false end
+	local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+	return root ~= nil and (hp ~= nil or hasKeyword(model.Name, worldKeywords.Bot))
+end
+
 local function getTargetPart(character)
 	if aimOptions.PartIndex == 1 then
 		return character:FindFirstChild("Head") or character.PrimaryPart or character:FindFirstChild("HumanoidRootPart")
@@ -839,17 +1169,36 @@ local function getAimTarget()
 			end
 		end
 	end
+
+	if settings.BotAim then
+		for _, bot in ipairs(npcList) do
+			if bot.Parent and isFilterEnabled(botShowFilter, bot.Name) and isValidNPC(bot) then
+				local part = getTargetPart(bot)
+				if part then
+					local sp, onScreen = Camera:WorldToViewportPoint(part.Position)
+					local screenDist = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+					if onScreen and screenDist <= aimOptions.FOV then
+						local score = settings.AimNearCrosshair and screenDist or (myRoot.Position - part.Position).Magnitude
+						if score < bestScore then
+							bestScore = score
+							best = part
+						end
+					end
+				end
+			end
+		end
+	end
+
 	return best
 end
 
--- держим ли ещё захваченную цель (жива, рядом с прицелом — с запасом ×1.6)
 local function getLockedPart()
 	local char = lockedChar
 	if not char or not char.Parent then return nil end
 	local owner = Players:GetPlayerFromCharacter(char)
 	if owner and isSameTeam(owner) then return nil end
 	local hum = char:FindFirstChildOfClass("Humanoid")
-	if not hum or hum.Health <= 0 then return nil end
+	if hum and hum.Health <= 0 then return nil end
 	local part = getTargetPart(char)
 	if not part then return nil end
 	local sp = Camera:WorldToViewportPoint(part.Position)
@@ -860,21 +1209,41 @@ local function getLockedPart()
 	return part
 end
 
-local function isValidNPC(model)
-	if not model or not model:IsA("Model") then return false end
-	if model == LocalPlayer.Character or Players:GetPlayerFromCharacter(model) then return false end
-	local hum = model:FindFirstChildOfClass("Humanoid")
-	local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
-	return hum ~= nil and root ~= nil and hum.Health > 0
+-- ===================== АНТИ-ОТДАЧА (NO RECOIL) =====================
+local lastCamLook = nil
+local function applySoftNoRecoil(safeDt)
+	if not settings.NoRecoil or not Camera then
+		lastCamLook = nil
+		return
+	end
+	local look = Camera.CFrame.LookVector
+	if lastCamLook and isAiming then
+		local pitchDelta = look.Y - lastCamLook.Y
+		if pitchDelta > 0.015 then
+			local strength = math.clamp(settings.RecoilStrength / 10, 0.1, 1)
+			local compAngle = math.rad(pitchDelta * 45 * strength) * math.clamp(safeDt * 60, 0.2, 1.5)
+			local cf = Camera.CFrame
+			local pos = cf.Position
+			local rot = cf - pos
+			Camera.CFrame = CFrame.new(pos) * CFrame.Angles(-compAngle, 0, 0) * rot
+		end
+		local char = LocalPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hum and hum.CameraOffset.Magnitude > 0.05 then
+			local strength = math.clamp(settings.RecoilStrength / 10, 0.1, 1)
+			hum.CameraOffset = hum.CameraOffset:Lerp(Vector3.zero, math.clamp(safeDt * 12 * strength, 0, 1))
+		end
+	end
+	lastCamLook = look
 end
 
+-- ===================== ESP + РАБОЧЕЕ СВЕЧЕНИЕ =====================
 local BONES = {
 	{ "Head", "UpperTorso" }, { "UpperTorso", "LowerTorso" },
 	{ "UpperTorso", "LeftUpperArm" }, { "LeftUpperArm", "LeftLowerArm" }, { "LeftLowerArm", "LeftHand" },
 	{ "UpperTorso", "RightUpperArm" }, { "RightUpperArm", "RightLowerArm" }, { "RightLowerArm", "RightHand" },
 	{ "LowerTorso", "LeftUpperLeg" }, { "LeftUpperLeg", "LeftLowerLeg" }, { "LeftLowerLeg", "LeftFoot" },
 	{ "LowerTorso", "RightUpperLeg" }, { "RightUpperLeg", "RightLowerLeg" }, { "RightLowerLeg", "RightFoot" },
-	-- R6
 	{ "Head", "Torso" }, { "Torso", "Left Arm" }, { "Torso", "Right Arm" },
 	{ "Torso", "Left Leg" }, { "Torso", "Right Leg" },
 }
@@ -882,17 +1251,17 @@ local MAX_LINES = 14
 
 local highlightsFolder = Instance.new("Folder")
 highlightsFolder.Name = "LocalHighlights"
-highlightsFolder.Parent = workspace
+pcall(function() highlightsFolder.Parent = game:GetService("CoreGui") end)
+if not highlightsFolder.Parent then highlightsFolder.Parent = playerGui end
 
 local espCounter = 0
+local highlightBudget = 0
 
 local function getRainbowColor(offset)
 	local hue = ((os.clock() * 0.65) + (offset or 0)) % 1
 	return Color3.fromHSV(hue, 0.9, 1)
 end
 
--- «Невидимка» (зелье бога): сначала смотрим атрибут персонажа, который выставляет сервер,
--- потом — эвристика по прозрачности частей (как в твоём скрипте)
 local function isCharacterInvisible(char)
 	if not char or not char.Parent then return false end
 	if char:GetAttribute("Invisible") or char:GetAttribute("GodMode") then return true end
@@ -912,15 +1281,16 @@ end
 
 local function syncHighlight(hl, char, enabled, color)
 	if not hl then return end
-	if not enabled or not char or not char.Parent then
-		hl.Enabled = false
+	if not enabled or not char or not char.Parent or highlightBudget >= MAX_HIGHLIGHTS then
+		if hl.Enabled then hl.Enabled = false end
 		if hl.Adornee ~= nil then hl.Adornee = nil end
 		return
 	end
+	highlightBudget += 1
 	if hl.Adornee ~= char then hl.Adornee = char end
-	hl.FillColor = color
-	hl.OutlineColor = color
-	hl.Enabled = true
+	if hl.FillColor ~= color then hl.FillColor = color end
+	if hl.OutlineColor ~= color then hl.OutlineColor = color end
+	if not hl.Enabled then hl.Enabled = true end
 end
 
 local function newLine()
@@ -947,7 +1317,7 @@ local function drawLine(line, a, b, color, thickness)
 	line.Visible = true
 end
 
-local function createESPData()
+local function createESPData(needHighlight)
 	espCounter += 1
 	local d = { lines = {}, idx = espCounter }
 	d.tracer = newLine()
@@ -957,7 +1327,7 @@ local function createESPData()
 	d.label.TextStrokeTransparency = 0
 	d.label.TextSize = 13
 	d.label.Font = Enum.Font.GothamBold
-	d.label.Size = UDim2.fromOffset(110, 24)
+	d.label.Size = UDim2.fromOffset(120, 24)
 	d.label.Visible = false
 	d.label.Parent = overlay
 
@@ -983,22 +1353,28 @@ local function createESPData()
 	d.modLabel.Visible = false
 	d.modLabel.Parent = overlay
 
-	d.highlight = Instance.new("Highlight")
-	d.highlight.FillTransparency = 0.55
-	d.highlight.OutlineTransparency = 0
-	d.highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-	d.highlight.Enabled = false
-	d.highlight.Parent = highlightsFolder
+	if needHighlight then
+		local hl = Instance.new("Highlight")
+		hl.FillTransparency = 0.45
+		hl.OutlineTransparency = 0
+		hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		hl.Enabled = false
+		hl.Parent = highlightsFolder
+		d.highlight = hl
+	end
 	return d
 end
 
 local function hideData(d)
+	if not d then return end
 	d.tracer.Visible = false
 	d.label.Visible = false
 	d.box.Visible = false
 	d.modLabel.Visible = false
-	d.highlight.Enabled = false
-	d.highlight.Adornee = nil
+	if d.highlight then
+		if d.highlight.Enabled then d.highlight.Enabled = false end
+		if d.highlight.Adornee ~= nil then d.highlight.Adornee = nil end
+	end
 	for _, l in ipairs(d.lines) do l.Visible = false end
 end
 
@@ -1008,7 +1384,7 @@ local function destroyData(d)
 	d.label:Destroy()
 	d.box:Destroy()
 	d.modLabel:Destroy()
-	d.highlight:Destroy()
+	if d.highlight then d.highlight:Destroy() end
 	for _, l in ipairs(d.lines) do l:Destroy() end
 end
 
@@ -1019,7 +1395,7 @@ local function updateSkeleton(char, d, color)
 		return
 	end
 	while #lines < MAX_LINES do
-		lines[#lines + 1] = newLine() -- линии создаются только когда скелет включён
+		lines[#lines + 1] = newLine()
 	end
 	local idx = 1
 	for _, pair in ipairs(BONES) do
@@ -1062,18 +1438,44 @@ local function getScreenBox(model)
 	return Vector2.new(minX, minY), Vector2.new(maxX, maxY)
 end
 
-local function updateEntity(d, char, color, displayName, isNPC)
-	local root = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
-	if not root then
+local function updateEntity(d, char, color, displayName, isNPC, isWorldProp, hideWhenAimed, maxDist)
+	local root = getAnchor(char)
+	if not root or not char.Parent then
 		hideData(d)
 		return
 	end
 
-	-- Невидимки (MOD): проверяем раз в 0.4 с, а не каждый кадр (экономим телефон)
+	local camPos = Camera.CFrame.Position
+	local dist = (camPos - root.Position).Magnitude
+	if maxDist and dist > maxDist then
+		hideData(d)
+		return
+	end
+
+	local rp, onScreen = Camera:WorldToViewportPoint(root.Position)
+	local tl, br = nil, nil
+	if not isWorldProp and onScreen then
+		tl, br = getScreenBox(char)
+	end
+
+	if hideWhenAimed and onScreen then
+		local center = Vector2.new(Camera.ViewportSize.X * 0.5, Camera.ViewportSize.Y * 0.5)
+		local half = isWorldProp and 28 or 0
+		if tl and br then
+			if center.X >= tl.X - 6 and center.X <= br.X + 6 and center.Y >= tl.Y - 6 and center.Y <= br.Y + 6 then
+				hideData(d)
+				return
+			end
+		elseif math.abs(rp.X - center.X) <= half and math.abs(rp.Y - center.Y) <= half then
+			hideData(d)
+			return
+		end
+	end
+
 	local isInvis = false
-	if settings.AdminCheck then
+	if settings.AdminCheck and not isNPC and not isWorldProp then
 		local now = os.clock()
-		if now - (d.invisT or 0) > 0.4 then
+		if now - (d.invisT or 0) > 0.5 then
 			d.invisT = now
 			d.invis = isCharacterInvisible(char)
 		end
@@ -1086,11 +1488,13 @@ local function updateEntity(d, char, color, displayName, isNPC)
 	d.boxStroke.Color = color
 	d.boxFill.BackgroundColor3 = color
 
-	syncHighlight(d.highlight, char, settings.Chams, color)
+	if d.highlight then
+		syncHighlight(d.highlight, char, settings.Chams and not isWorldProp and char:IsA("Model"), color)
+	end
+	if not isWorldProp then
+		updateSkeleton(char, d, color)
+	end
 
-	updateSkeleton(char, d, color)
-
-	local tl, br = getScreenBox(char)
 	if settings.ESP and tl then
 		d.box.Position = UDim2.fromOffset(tl.X, tl.Y)
 		d.box.Size = UDim2.fromOffset(br.X - tl.X, br.Y - tl.Y)
@@ -1098,8 +1502,6 @@ local function updateEntity(d, char, color, displayName, isNPC)
 	else
 		d.box.Visible = false
 	end
-
-	local rp, onScreen = Camera:WorldToViewportPoint(root.Position)
 
 	if isInvis and onScreen then
 		d.modLabel.TextColor3 = getRainbowColor(d.idx * 0.25)
@@ -1110,7 +1512,7 @@ local function updateEntity(d, char, color, displayName, isNPC)
 	end
 
 	if onScreen and (settings.Tracers or settings.Names or settings.Distance) then
-		if settings.Tracers then
+		if settings.Tracers and not isWorldProp then
 			local vs = Camera.ViewportSize
 			drawLine(d.tracer, Vector2.new(vs.X / 2, vs.Y), Vector2.new(rp.X, rp.Y), color, 1.5)
 		else
@@ -1119,12 +1521,11 @@ local function updateEntity(d, char, color, displayName, isNPC)
 
 		if settings.Names or settings.Distance then
 			local text = ""
-			if settings.Names or isNPC then text = displayName end
+			if settings.Names or isNPC or isWorldProp then text = displayName end
 			if settings.Distance then
-				local dist = math.floor((Camera.CFrame.Position - root.Position).Magnitude)
-				text = (text ~= "" and text .. "\n" or "") .. "[" .. dist .. "m]"
+				text = (text ~= "" and text .. "\n" or "") .. "[" .. math.floor(dist) .. "m]"
 			end
-			local lx = tl and ((tl.X + br.X) * 0.5 - 55) or (rp.X - 55)
+			local lx = tl and ((tl.X + br.X) * 0.5 - 60) or (rp.X - 60)
 			local ly = tl and (tl.Y - 26) or (rp.Y - 35)
 			d.label.Text = text
 			d.label.Position = UDim2.fromOffset(lx, ly)
@@ -1141,53 +1542,158 @@ end
 -- ===================== ГЛАВНЫЙ ЦИКЛ =====================
 local playerESP = {}
 local npcESP = {}
-local npcList = {}
-local lastNPCScan = 0
+local containerESP = {}
+local lootESP = {}
+local corpseESP = {}
+local sigByObj = {}
 local visualsWereOn = false
 local lastLightApply = 0
+local lastWorldScan = 0
 
 Players.PlayerRemoving:Connect(function(player)
 	destroyData(playerESP[player])
 	playerESP[player] = nil
 end)
 
-local function scanNPCs()
-	local found = {}
-	local list = {}
-	for _, obj in ipairs(NPC_CONTAINER:GetChildren()) do
-		if isValidNPC(obj) then
-			found[obj] = true
-			list[#list + 1] = obj
-			if not npcESP[obj] then npcESP[obj] = createESPData() end
+workspace.DescendantRemoving:Connect(function(obj)
+	local sig = sigByObj[obj]
+	if sig then
+		hiddenPermanent[sig] = nil
+		dwellTimers[sig] = nil
+		sigByObj[obj] = nil
+	end
+	trackedSet[obj] = nil
+	activeBotSeen[obj] = nil
+	if npcESP[obj] then destroyData(npcESP[obj]); npcESP[obj] = nil end
+	if containerESP[obj] then destroyData(containerESP[obj]); containerESP[obj] = nil end
+	if lootESP[obj] then destroyData(lootESP[obj]); lootESP[obj] = nil end
+	if corpseESP[obj] then destroyData(corpseESP[obj]); corpseESP[obj] = nil end
+end)
+
+local function enqueueCandidate(obj)
+	if not obj or trackedSet[obj] then return end
+	if not (obj:IsA("Model") or obj:IsA("BasePart")) then return end
+	if LocalPlayer.Character and (obj == LocalPlayer.Character or obj:IsDescendantOf(LocalPlayer.Character)) then return end
+	if Players:GetPlayerFromCharacter(obj) or hasKeyword(obj.Name, worldKeywords.Excluded) then return end
+	trackedSet[obj] = true
+	pendingQueue[#pendingQueue + 1] = obj
+end
+
+workspace.DescendantAdded:Connect(function(obj)
+	if obj:IsA("Model") or obj:IsA("BasePart") then
+		enqueueCandidate(obj)
+	end
+end)
+
+local function processPendingQueue(budget)
+	local processed = 0
+	while #pendingQueue > 0 and processed < budget do
+		local obj = table.remove(pendingQueue)
+		processed += 1
+		if obj and obj.Parent then
+			local anchor = getAnchor(obj)
+			if anchor then
+				local sig = makeSignature(obj, anchor)
+				sigByObj[obj] = sig
+				local hp = obj:IsA("Model") and select(1, getHealth(obj)) or nil
+
+				if obj:IsA("Model") and (hp ~= nil and hp <= 0 or hasKeyword(obj.Name, worldKeywords.Corpse)) then
+					if not isIgnoredCorpseBody(obj.Name) and #corpseList < MAX_WORLD_ENTITIES then
+						corpseList[#corpseList + 1] = obj
+						if not corpseESP[obj] then corpseESP[obj] = createESPData(false) end
+					end
+				elseif hasKeyword(obj.Name, worldKeywords.Container) and #containerList < MAX_WORLD_ENTITIES then
+					knownBoxTypes[obj.Name] = true
+					containerList[#containerList + 1] = obj
+					if not containerESP[obj] then containerESP[obj] = createESPData(false) end
+				elseif hasKeyword(obj.Name, worldKeywords.Loot) and #lootList < MAX_WORLD_ENTITIES then
+					knownLootTypes[obj.Name] = true
+					lootList[#lootList + 1] = obj
+					if not lootESP[obj] then lootESP[obj] = createESPData(false) end
+				elseif isValidNPC(obj) and #npcList < MAX_WORLD_ENTITIES then
+					knownBotTypes[obj.Name] = true
+					npcList[#npcList + 1] = obj
+					if not npcESP[obj] then npcESP[obj] = createESPData(true) end
+					if not activeBotSeen[obj] then
+						activeBotSeen[obj] = true
+						showBotSpawnToast(obj.Name)
+					end
+				end
+			end
 		end
 	end
-	-- чистим данные удалённых/умерших ботов (чтобы не копился мусор)
-	for obj, d in pairs(npcESP) do
-		if not found[obj] then
-			destroyData(d)
-			npcESP[obj] = nil
+end
+
+local function pruneList(list, map, validator)
+	local write = 1
+	for i = 1, #list do
+		local obj = list[i]
+		if obj and obj.Parent and (not validator or validator(obj)) then
+			list[write] = obj
+			write += 1
+		elseif map[obj] then
+			destroyData(map[obj])
+			map[obj] = nil
 		end
 	end
-	npcList = list
+	for i = write, #list do list[i] = nil end
 end
 
 local function hideAllESP()
 	for _, d in pairs(playerESP) do hideData(d) end
 	for _, d in pairs(npcESP) do hideData(d) end
+	for _, d in pairs(containerESP) do hideData(d) end
+	for _, d in pairs(lootESP) do hideData(d) end
+	for _, d in pairs(corpseESP) do hideData(d) end
 end
+
+for _, obj in ipairs(NPC_CONTAINER:GetChildren()) do
+	enqueueCandidate(obj)
+end
+processPendingQueue(60)
 
 local function onStep(dt)
 	if not Camera then return end
+	local safeDt = math.clamp(dt or 1 / 60, 0, 0.1)
+	local spikeFrame = (dt or 0) > 0.12
 
-	-- освещение: переприменяем раз в 0.5 с и при изменениях Lighting, если игра его сбрасывает
 	local nowL = os.clock()
-	if nowL - lastLightApply > 0.5 then
+	if nowL - lastLightApply > 0.6 then
 		lastLightApply = nowL
 		if settings.NoFog then applyNoFog(true) end
 		if settings.FullBright then enforceFullBrightIfNeeded() end
 	end
 
-	-- FOV-круг
+	if not spikeFrame and #pendingQueue > 0 then
+		processPendingQueue(12)
+	end
+
+	if nowL - lastWorldScan >= NPC_SCAN_INTERVAL then
+		lastWorldScan = nowL
+		pruneList(npcList, npcESP, isValidNPC)
+		pruneList(containerList, containerESP)
+		pruneList(lootList, lootESP)
+		pruneList(corpseList, corpseESP, function(o) return not isIgnoredCorpseBody(o.Name) end)
+	end
+
+	local myPos = Camera.CFrame.Position
+	if not spikeFrame then
+		for _, cnt in ipairs(containerList) do
+			if cnt.Parent then
+				local sig = sigByObj[cnt] or tostring(cnt)
+				if not hiddenPermanent[sig] then
+					local anchor = getAnchor(cnt)
+					if anchor and (myPos - anchor.Position).Magnitude <= BOX_DWELL_RADIUS then
+						dwellTimers[sig] = (dwellTimers[sig] or 0) + safeDt
+						if dwellTimers[sig] >= DWELL_HIDE_SECONDS then
+							hiddenPermanent[sig] = true
+						end
+					end
+				end
+			end
+		end
+	end
+
 	if settings.DrawFOV then
 		fovCircle.Size = UDim2.fromOffset(aimOptions.FOV * 2, aimOptions.FOV * 2)
 		fovCircle.Visible = true
@@ -1195,7 +1701,6 @@ local function onStep(dt)
 		fovCircle.Visible = false
 	end
 
-	-- Аим
 	if settings.AimBot and isAiming then
 		local target = settings.AimLock and getLockedPart() or nil
 		if not target then
@@ -1206,8 +1711,7 @@ local function onStep(dt)
 			local goal = CFrame.new(Camera.CFrame.Position, target.Position)
 			local alpha = math.clamp(1 / math.max(1, aimOptions.Smoothness), 0.05, 1)
 			if settings.AimFPSSmooth then
-				-- одинаковая скорость наводки на 30, 60 и 120 FPS
-				alpha = 1 - (1 - alpha) ^ (math.clamp(dt or 1 / 60, 0, 0.1) * 60)
+				alpha = 1 - (1 - alpha) ^ (safeDt * 60)
 			end
 			Camera.CFrame = Camera.CFrame:Lerp(goal, alpha)
 		end
@@ -1215,8 +1719,12 @@ local function onStep(dt)
 		lockedChar = nil
 	end
 
-	-- ESP: если ничего визуального не включено — не тратим ресурсы телефона
-	local visualsOn = settings.ESP or settings.Chams or settings.AdminCheck or settings.Skeleton or settings.Tracers or settings.Names or settings.Distance
+	applySoftNoRecoil(safeDt)
+
+	local visualsOn = settings.ESP or settings.Chams or settings.AdminCheck or settings.Skeleton
+		or settings.Tracers or settings.Names or settings.Distance
+		or settings.MobESP or settings.ContainerESP or settings.LootESP or settings.CorpseESP
+
 	if not visualsOn then
 		if visualsWereOn then
 			hideAllESP()
@@ -1225,6 +1733,7 @@ local function onStep(dt)
 		return
 	end
 	visualsWereOn = true
+	highlightBudget = 0
 
 	local color = getESPColor()
 
@@ -1232,13 +1741,13 @@ local function onStep(dt)
 		if player ~= LocalPlayer then
 			local d = playerESP[player]
 			if not d then
-				d = createESPData()
+				d = createESPData(true)
 				playerESP[player] = d
 			end
 			local char = not isSameTeam(player) and player.Character or nil
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			if char and hum and hum.Health > 0 then
-				updateEntity(d, char, color, player.Name, false)
+				updateEntity(d, char, color, player.Name, false, false, false, nil)
 			else
 				hideData(d)
 			end
@@ -1246,17 +1755,12 @@ local function onStep(dt)
 	end
 
 	if settings.MobESP then
-		local now = os.clock()
-		if now - lastNPCScan >= NPC_SCAN_INTERVAL then
-			lastNPCScan = now
-			scanNPCs()
-		end
 		local npcColor = Color3.fromRGB(255, 165, 45)
 		for _, npc in ipairs(npcList) do
 			local d = npcESP[npc]
 			if d then
-				if isValidNPC(npc) then
-					updateEntity(d, npc, npcColor, "[BOT] " .. npc.Name, true)
+				if npc.Parent and isFilterEnabled(botShowFilter, npc.Name) and isValidNPC(npc) then
+					updateEntity(d, npc, npcColor, "[BOT] " .. npc.Name, true, false, false, MAX_BOT_DIST)
 				else
 					hideData(d)
 				end
@@ -1265,9 +1769,61 @@ local function onStep(dt)
 	else
 		for _, d in pairs(npcESP) do hideData(d) end
 	end
+
+	if settings.ContainerESP then
+		local boxColor = Color3.fromRGB(45, 230, 255)
+		for _, cnt in ipairs(containerList) do
+			local d = containerESP[cnt]
+			local sig = sigByObj[cnt] or tostring(cnt)
+			if d and cnt.Parent and not hiddenPermanent[sig] and isFilterEnabled(boxShowFilter, cnt.Name) then
+				updateEntity(d, cnt, boxColor, "[BOX] " .. cnt.Name, false, true, true, MAX_WORLD_DIST)
+			else
+				hideData(d)
+			end
+		end
+	else
+		for _, d in pairs(containerESP) do hideData(d) end
+	end
+
+	if settings.LootESP then
+		local lootColor = Color3.fromRGB(95, 255, 115)
+		for _, item in ipairs(lootList) do
+			local d = lootESP[item]
+			if d and item.Parent and isFilterEnabled(lootShowFilter, item.Name) then
+				updateEntity(d, item, lootColor, "[LOOT] " .. item.Name, false, true, false, MAX_WORLD_DIST)
+			else
+				hideData(d)
+			end
+		end
+	else
+		for _, d in pairs(lootESP) do hideData(d) end
+	end
+
+	if settings.CorpseESP then
+		local corpseColor = Color3.fromRGB(130, 105, 255)
+		for _, cp in ipairs(corpseList) do
+			local d = corpseESP[cp]
+			local sig = sigByObj[cp] or tostring(cp)
+			if d and cp.Parent and not hiddenPermanent[sig] and not isIgnoredCorpseBody(cp.Name) then
+				local anchor = getAnchor(cp)
+				if anchor and (myPos - anchor.Position).Magnitude <= CORPSE_DWELL_RADIUS then
+					dwellTimers[sig] = (dwellTimers[sig] or 0) + safeDt
+					if dwellTimers[sig] >= DWELL_HIDE_SECONDS then
+						hiddenPermanent[sig] = true
+						hideData(d)
+						continue
+					end
+				end
+				updateEntity(d, cp, corpseColor, "[CORPSE] " .. cp.Name, false, true, false, MAX_WORLD_DIST)
+			else
+				hideData(d)
+			end
+		end
+	else
+		for _, d in pairs(corpseESP) do hideData(d) end
+	end
 end
 
--- Два способа запуска (переключаются в меню: вкладка «Меню» → «Метод аима»)
 RunService.RenderStepped:Connect(function(dt)
 	if aimMethod == 1 then onStep(dt) end
 end)
