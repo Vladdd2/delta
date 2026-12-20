@@ -33,6 +33,9 @@ local MAX_HIGHLIGHTS = 6
 local MAX_WORLD_ENTITIES = 60
 local MAX_WORLD_DIST = 320
 local MAX_BOT_DIST = 1200
+local MIN_ESP_DIST = 3
+local MAX_BOX_WORLD_SIZE = 45
+local MAX_BOX_SCREEN_RATIO = 0.82
 local DWELL_HIDE_SECONDS = 2.0
 local BOX_DWELL_RADIUS = 12
 local CORPSE_DWELL_RADIUS = 10
@@ -55,7 +58,7 @@ local settings = {
 	BotAim = true,
 	AimBot = false,
 	NoRecoil = false,
-	RecoilStrength = 6,
+	RecoilStrength = 8,
 	DrawFOV = false,
 	AimToggleMode = false,
 	AimFPSSmooth = true,
@@ -599,6 +602,7 @@ local tabs, tabButtons = {}, {}
 local function selectTab(name)
 	for n, content in pairs(tabs) do
 		content.Visible = (n == name)
+		content.ScrollingEnabled = true
 	end
 	for n, b in pairs(tabButtons) do
 		local on = (n == name)
@@ -625,11 +629,14 @@ local function createTab(name, text, order)
 	content.Position = UDim2.new(0, 8, 0, 72)
 	content.BackgroundTransparency = 1
 	content.BorderSizePixel = 0
-	content.ScrollBarThickness = 4
-	content.ScrollBarImageColor3 = Color3.fromRGB(85, 95, 120)
+	content.ScrollBarThickness = 5
+	content.ScrollBarImageColor3 = Color3.fromRGB(95, 110, 145)
 	content.ScrollingDirection = Enum.ScrollingDirection.Y
 	content.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	content.CanvasSize = UDim2.new()
+	content.ElasticBehavior = Enum.ElasticBehavior.Always
+	content.Active = true
+	content.ScrollingEnabled = true
 	content.Visible = false
 	content.ZIndex = 21
 	content.Parent = frame
@@ -641,6 +648,7 @@ local function createTab(name, text, order)
 
 	local pad = Instance.new("UIPadding")
 	pad.PaddingRight = UDim.new(0, 8)
+	pad.PaddingBottom = UDim.new(0, 18)
 	pad.Parent = content
 
 	tabs[name] = content
@@ -800,18 +808,21 @@ local function createSlider(tab, text, min, max, current, callback)
 				and activeInput.UserInputType == Enum.UserInputType.MouseButton1)
 		if same then fromX(input.Position.X) end
 	end)
-	UserInputService.InputEnded:Connect(function(input)
+	local function releaseSlider(input)
 		if input == activeInput then
 			activeInput = nil
 			tab.ScrollingEnabled = true
 		end
-	end)
+	end
+	UserInputService.InputEnded:Connect(releaseSlider)
+	UserInputService.TouchEnded:Connect(releaseSlider)
 end
 
--- ===================== ЛОГИКА КНОПКИ AIM =====================
+-- ===================== ЛОГИКА КНОПКИ AIM + СТРЕЛЬБЫ =====================
 local lockedChar = nil
 local aimMethod = 1
 local isAiming = false
+local isFiring = false
 local aimInput = nil
 local YELLOW = Color3.fromRGB(255, 215, 60)
 
@@ -841,12 +852,28 @@ aimBtn.InputBegan:Connect(function(input)
 	end
 end)
 
-UserInputService.InputEnded:Connect(function(input)
+UserInputService.InputBegan:Connect(function(input)
+	if frame.Visible then return end
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		isFiring = true
+	elseif input.UserInputType == Enum.UserInputType.Touch then
+		if input.Position.X > screenGui.AbsoluteSize.X * 0.45 then
+			isFiring = true
+		end
+	end
+end)
+
+local function releaseFire(input)
 	if input == aimInput then
 		aimInput = nil
 		if not settings.AimToggleMode then setAiming(false) end
 	end
-end)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		isFiring = false
+	end
+end
+UserInputService.InputEnded:Connect(releaseFire)
+UserInputService.TouchEnded:Connect(releaseFire)
 
 makeDraggable(aimBtn, aimBtn, isEditingAim)
 makeDraggable(menuBtn, menuBtn, nil, function()
@@ -858,12 +885,15 @@ makeDraggable(header, frame, nil, nil, uiScale)
 closeBtn.Activated:Connect(function() frame.Visible = false; filterPopup.Visible = false end)
 
 frame:GetPropertyChangedSignal("Visible"):Connect(function()
-	if frame.Visible then setAiming(false) end
+	if frame.Visible then
+		setAiming(false)
+		isFiring = false
+		for _, content in pairs(tabs) do content.ScrollingEnabled = true end
+	end
 	refreshAimButton()
 end)
 
 -- ===================== ВКЛАДКИ =====================
--- Визуал
 createToggle(visualTab, "ESP", "Боксы")
 createToggle(visualTab, "Chams", "Свечение")
 createToggle(visualTab, "AdminCheck", "Невидимки (MOD)")
@@ -917,7 +947,7 @@ createToggle(aimTab, "AimBot", "Аимбот", function(on)
 	refreshAimButton()
 end)
 createToggle(aimTab, "BotAim", "Аим по ботам")
-createToggle(aimTab, "NoRecoil", "Анти-отдача")
+createToggle(aimTab, "NoRecoil", "No H/V Recoil")
 createToggle(aimTab, "AimToggleMode", "AIM-свитч", function()
 	setAiming(false)
 end)
@@ -947,7 +977,7 @@ end)
 createSlider(aimTab, "Плавность (больше = мягче)", 1, 20, aimOptions.Smoothness, function(v)
 	aimOptions.Smoothness = v
 end)
-createSlider(aimTab, "Сила анти-отдачи", 1, 10, settings.RecoilStrength, function(v)
+createSlider(aimTab, "Сила No H/V Recoil", 1, 10, settings.RecoilStrength, function(v)
 	settings.RecoilStrength = v
 end)
 
@@ -1037,6 +1067,8 @@ createSlider(menuTab, "Размер меню, %", 60, 120, settings.MenuScale, f
 	settings.MenuScale = v
 	uiScale.Scale = v / 100
 end)
+
+local quitBtn = gridButton(menuTab, "Quit", Color3.fromRGB(168, 48, 56))
 
 refreshAimButton()
 selectTab("Visual")
@@ -1209,32 +1241,45 @@ local function getLockedPart()
 	return part
 end
 
--- ===================== АНТИ-ОТДАЧА (NO RECOIL) =====================
+-- ===================== NO H/V RECOIL =====================
 local lastCamLook = nil
-local function applySoftNoRecoil(safeDt)
+local function applyNoHVRecoil(safeDt)
 	if not settings.NoRecoil or not Camera then
 		lastCamLook = nil
 		return
 	end
-	local look = Camera.CFrame.LookVector
-	if lastCamLook and isAiming then
-		local pitchDelta = look.Y - lastCamLook.Y
-		if pitchDelta > 0.015 then
-			local strength = math.clamp(settings.RecoilStrength / 10, 0.1, 1)
-			local compAngle = math.rad(pitchDelta * 45 * strength) * math.clamp(safeDt * 60, 0.2, 1.5)
-			local cf = Camera.CFrame
+	local cf = Camera.CFrame
+	local look = cf.LookVector
+	local active = isFiring or isAiming
+
+	if lastCamLook and active then
+		local right = cf.RightVector
+		local up = cf.UpVector
+		local delta = look - lastCamLook
+		local vKick = delta:Dot(up)
+		local hKick = delta:Dot(right)
+
+		local strength = math.clamp(settings.RecoilStrength / 10, 0.15, 1)
+		local compV, compH = 0, 0
+		if vKick > 0.008 then
+			compV = -math.rad(vKick * 75 * strength) * math.clamp(safeDt * 60, 0.3, 1.8)
+		end
+		if math.abs(hKick) > 0.01 then
+			compH = math.rad(hKick * 65 * strength) * math.clamp(safeDt * 60, 0.3, 1.8)
+		end
+		if compV ~= 0 or compH ~= 0 then
 			local pos = cf.Position
 			local rot = cf - pos
-			Camera.CFrame = CFrame.new(pos) * CFrame.Angles(-compAngle, 0, 0) * rot
+			Camera.CFrame = CFrame.new(pos) * CFrame.Angles(compV, compH, 0) * rot
 		end
+
 		local char = LocalPlayer.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		if hum and hum.CameraOffset.Magnitude > 0.05 then
-			local strength = math.clamp(settings.RecoilStrength / 10, 0.1, 1)
-			hum.CameraOffset = hum.CameraOffset:Lerp(Vector3.zero, math.clamp(safeDt * 12 * strength, 0, 1))
+		if hum and hum.CameraOffset.Magnitude > 0.02 then
+			hum.CameraOffset = hum.CameraOffset:Lerp(Vector3.zero, math.clamp(safeDt * 18 * strength, 0, 1))
 		end
 	end
-	lastCamLook = look
+	lastCamLook = Camera.CFrame.LookVector
 end
 
 -- ===================== ESP + РАБОЧЕЕ СВЕЧЕНИЕ =====================
@@ -1417,8 +1462,16 @@ end
 local SIGNS = { -1, 1 }
 
 local function getScreenBox(model)
-	local ok, cf, size = pcall(function() return model:GetBoundingBox() end)
-	if not ok or not cf then return nil end
+	local cf, size
+	if model:IsA("Model") then
+		local ok, c, s = pcall(function() return model:GetBoundingBox() end)
+		if ok and c then cf, size = c, s end
+	elseif model:IsA("BasePart") then
+		cf, size = model.CFrame, model.Size
+	end
+	if not cf or not size then return nil end
+	if math.max(size.X, size.Y, size.Z) > MAX_BOX_WORLD_SIZE then return nil end
+
 	local hx, hy, hz = size.X / 2, size.Y / 2, size.Z / 2
 	local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
 	local any = false
@@ -1435,10 +1488,14 @@ local function getScreenBox(model)
 		end
 	end
 	if not any or maxX <= minX or maxY <= minY then return nil end
+	local vs = Camera.ViewportSize
+	if (maxX - minX) > vs.X * MAX_BOX_SCREEN_RATIO or (maxY - minY) > vs.Y * MAX_BOX_SCREEN_RATIO then
+		return nil
+	end
 	return Vector2.new(minX, minY), Vector2.new(maxX, maxY)
 end
 
-local function updateEntity(d, char, color, displayName, isNPC, isWorldProp, hideWhenAimed, maxDist)
+local function updateEntity(d, char, color, displayName, isNPC, isWorldProp, hideWhenAimed, maxDist, showBox)
 	local root = getAnchor(char)
 	if not root or not char.Parent then
 		hideData(d)
@@ -1447,14 +1504,14 @@ local function updateEntity(d, char, color, displayName, isNPC, isWorldProp, hid
 
 	local camPos = Camera.CFrame.Position
 	local dist = (camPos - root.Position).Magnitude
-	if maxDist and dist > maxDist then
+	if dist < MIN_ESP_DIST or (maxDist and dist > maxDist) then
 		hideData(d)
 		return
 	end
 
 	local rp, onScreen = Camera:WorldToViewportPoint(root.Position)
 	local tl, br = nil, nil
-	if not isWorldProp and onScreen then
+	if onScreen and (showBox or not isWorldProp) then
 		tl, br = getScreenBox(char)
 	end
 
@@ -1549,6 +1606,7 @@ local sigByObj = {}
 local visualsWereOn = false
 local lastLightApply = 0
 local lastWorldScan = 0
+local isQuitting = false
 
 Players.PlayerRemoving:Connect(function(player)
 	destroyData(playerESP[player])
@@ -1556,6 +1614,7 @@ Players.PlayerRemoving:Connect(function(player)
 end)
 
 workspace.DescendantRemoving:Connect(function(obj)
+	if isQuitting then return end
 	local sig = sigByObj[obj]
 	if sig then
 		hiddenPermanent[sig] = nil
@@ -1571,7 +1630,7 @@ workspace.DescendantRemoving:Connect(function(obj)
 end)
 
 local function enqueueCandidate(obj)
-	if not obj or trackedSet[obj] then return end
+	if isQuitting or not obj or trackedSet[obj] then return end
 	if not (obj:IsA("Model") or obj:IsA("BasePart")) then return end
 	if LocalPlayer.Character and (obj == LocalPlayer.Character or obj:IsDescendantOf(LocalPlayer.Character)) then return end
 	if Players:GetPlayerFromCharacter(obj) or hasKeyword(obj.Name, worldKeywords.Excluded) then return end
@@ -1580,7 +1639,7 @@ local function enqueueCandidate(obj)
 end
 
 workspace.DescendantAdded:Connect(function(obj)
-	if obj:IsA("Model") or obj:IsA("BasePart") then
+	if not isQuitting and (obj:IsA("Model") or obj:IsA("BasePart")) then
 		enqueueCandidate(obj)
 	end
 end)
@@ -1653,7 +1712,7 @@ end
 processPendingQueue(60)
 
 local function onStep(dt)
-	if not Camera then return end
+	if isQuitting or not Camera then return end
 	local safeDt = math.clamp(dt or 1 / 60, 0, 0.1)
 	local spikeFrame = (dt or 0) > 0.12
 
@@ -1719,7 +1778,7 @@ local function onStep(dt)
 		lockedChar = nil
 	end
 
-	applySoftNoRecoil(safeDt)
+	applyNoHVRecoil(safeDt)
 
 	local visualsOn = settings.ESP or settings.Chams or settings.AdminCheck or settings.Skeleton
 		or settings.Tracers or settings.Names or settings.Distance
@@ -1747,7 +1806,7 @@ local function onStep(dt)
 			local char = not isSameTeam(player) and player.Character or nil
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			if char and hum and hum.Health > 0 then
-				updateEntity(d, char, color, player.Name, false, false, false, nil)
+				updateEntity(d, char, color, player.Name, false, false, false, nil, true)
 			else
 				hideData(d)
 			end
@@ -1760,7 +1819,7 @@ local function onStep(dt)
 			local d = npcESP[npc]
 			if d then
 				if npc.Parent and isFilterEnabled(botShowFilter, npc.Name) and isValidNPC(npc) then
-					updateEntity(d, npc, npcColor, "[BOT] " .. npc.Name, true, false, false, MAX_BOT_DIST)
+					updateEntity(d, npc, npcColor, "[BOT] " .. npc.Name, true, false, false, MAX_BOT_DIST, true)
 				else
 					hideData(d)
 				end
@@ -1776,7 +1835,7 @@ local function onStep(dt)
 			local d = containerESP[cnt]
 			local sig = sigByObj[cnt] or tostring(cnt)
 			if d and cnt.Parent and not hiddenPermanent[sig] and isFilterEnabled(boxShowFilter, cnt.Name) then
-				updateEntity(d, cnt, boxColor, "[BOX] " .. cnt.Name, false, true, true, MAX_WORLD_DIST)
+				updateEntity(d, cnt, boxColor, "[BOX] " .. cnt.Name, false, true, true, MAX_WORLD_DIST, true)
 			else
 				hideData(d)
 			end
@@ -1790,7 +1849,7 @@ local function onStep(dt)
 		for _, item in ipairs(lootList) do
 			local d = lootESP[item]
 			if d and item.Parent and isFilterEnabled(lootShowFilter, item.Name) then
-				updateEntity(d, item, lootColor, "[LOOT] " .. item.Name, false, true, false, MAX_WORLD_DIST)
+				updateEntity(d, item, lootColor, "[LOOT] " .. item.Name, false, true, false, MAX_WORLD_DIST, false)
 			else
 				hideData(d)
 			end
@@ -1814,7 +1873,7 @@ local function onStep(dt)
 						continue
 					end
 				end
-				updateEntity(d, cp, corpseColor, "[CORPSE] " .. cp.Name, false, true, false, MAX_WORLD_DIST)
+				updateEntity(d, cp, corpseColor, "[CORPSE] " .. cp.Name, false, true, false, MAX_WORLD_DIST, false)
 			else
 				hideData(d)
 			end
@@ -1824,9 +1883,29 @@ local function onStep(dt)
 	end
 end
 
-RunService.RenderStepped:Connect(function(dt)
+local stepConn = RunService.RenderStepped:Connect(function(dt)
 	if aimMethod == 1 then onStep(dt) end
 end)
 RunService:BindToRenderStep("MobileHvHMenu", Enum.RenderPriority.Camera.Value + 1, function(dt)
 	if aimMethod == 2 then onStep(dt) end
+end)
+
+quitBtn.Activated:Connect(function()
+	if isQuitting then return end
+	isQuitting = true
+	setAiming(false)
+	isFiring = false
+	applyNoFog(false)
+	applyFullBright(false)
+	pcall(function() RunService:UnbindFromRenderStep("MobileHvHMenu") end)
+	if stepConn then stepConn:Disconnect() end
+	if boombox then boombox:Stop(); boombox:Destroy() end
+	for _, map in ipairs({ playerESP, npcESP, containerESP, lootESP, corpseESP }) do
+		for k, d in pairs(map) do
+			destroyData(d)
+			map[k] = nil
+		end
+	end
+	if highlightsFolder then highlightsFolder:Destroy() end
+	if screenGui then screenGui:Destroy() end
 end)
