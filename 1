@@ -5,9 +5,7 @@
 	Что есть:
 	  • кнопка ☰ — открыть/закрыть меню (перетаскивается пальцем)
 	  • кнопка AIM — удерживаешь = целишься (или режим «переключатель»)
-	  • кнопка «Вернуть кнопку AIM на место» во вкладке «Аим»
-	  • пока меню открыто, кнопку AIM можно таскать пальцем (режим редактирования)
-	  • вкладка «Змейка» — мини-игра прямо в меню
+	  • вкладка «Игры» — Змейка + 10 мини-игр (включая 2048), при проигрыше ЛОШПЕД на 5 сек
 ]]
 
 local Players = game:GetService("Players")
@@ -318,6 +316,40 @@ overlay.BackgroundTransparency = 1
 overlay.ZIndex = 1
 overlay.Parent = screenGui
 
+-- Экран проигрыша ("ЛОШПЕД" на 5 секунд)
+local loshpedScreen = Instance.new("Frame")
+loshpedScreen.Size = UDim2.fromScale(1, 1)
+loshpedScreen.BackgroundColor3 = Color3.fromRGB(10, 10, 14)
+loshpedScreen.BackgroundTransparency = 0.08
+loshpedScreen.BorderSizePixel = 0
+loshpedScreen.Visible = false
+loshpedScreen.ZIndex = 200
+loshpedScreen.Parent = screenGui
+
+local loshpedLabel = Instance.new("TextLabel")
+loshpedLabel.Size = UDim2.fromScale(1, 1)
+loshpedLabel.BackgroundTransparency = 1
+loshpedLabel.Text = "ЛОШПЕД"
+loshpedLabel.TextColor3 = Color3.fromRGB(255, 45, 55)
+loshpedLabel.TextStrokeColor3 = WHITE
+loshpedLabel.TextStrokeTransparency = 0
+loshpedLabel.Font = Enum.Font.GothamBlack
+loshpedLabel.TextScaled = true
+loshpedLabel.ZIndex = 201
+loshpedLabel.Parent = loshpedScreen
+
+local loshpedToken = 0
+local function triggerLoshpedScreen()
+	loshpedToken += 1
+	local myToken = loshpedToken
+	loshpedScreen.Visible = true
+	task.delay(5, function()
+		if loshpedToken == myToken and loshpedScreen.Parent then
+			loshpedScreen.Visible = false
+		end
+	end)
+end
+
 local fovCircle = Instance.new("Frame")
 fovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
 fovCircle.Position = UDim2.fromScale(0.5, 0.5)
@@ -540,7 +572,7 @@ aimBtn.Parent = screenGui
 local frame = Instance.new("Frame")
 frame.AnchorPoint = Vector2.new(0.5, 0.5)
 frame.Position = UDim2.fromScale(0.5, 0.5)
-frame.Size = UDim2.fromOffset(360, 278)
+frame.Size = UDim2.fromOffset(370, 290)
 frame.BackgroundColor3 = C.bg
 frame.BorderSizePixel = 0
 frame.Active = true
@@ -600,6 +632,7 @@ tabLayout.Parent = tabBar
 
 local tabs, tabButtons = {}, {}
 local snakePaused = true
+local activeGameName = "Hub"
 
 local function selectTab(name)
 	for n, content in pairs(tabs) do
@@ -613,12 +646,12 @@ local function selectTab(name)
 		b.BackgroundColor3 = on and C.accent or C.btn
 		b.TextColor3 = on and WHITE or C.dim
 	end
-	if name ~= "Snake" then
+	if name ~= "Games" or activeGameName ~= "Snake" then
 		snakePaused = true
 	end
 end
 
-local function createTab(name, text, order, isGame)
+local function createTab(name, text, order, isContainer)
 	local b = Instance.new("TextButton")
 	b.Size = UDim2.new(1 / 6, -3, 1, 0)
 	b.LayoutOrder = order
@@ -631,7 +664,7 @@ local function createTab(name, text, order, isGame)
 	addCorner(b, 7)
 	b.Parent = tabBar
 
-	local content = Instance.new(isGame and "Frame" or "ScrollingFrame")
+	local content = Instance.new(isContainer and "Frame" or "ScrollingFrame")
 	content.Size = UDim2.new(1, -16, 1, -76)
 	content.Position = UDim2.new(0, 8, 0, 72)
 	content.BackgroundTransparency = 1
@@ -640,7 +673,7 @@ local function createTab(name, text, order, isGame)
 	content.ZIndex = 21
 	content.Parent = frame
 
-	if not isGame then
+	if not isContainer then
 		content.ScrollBarThickness = 5
 		content.ScrollBarImageColor3 = Color3.fromRGB(95, 110, 145)
 		content.ScrollingDirection = Enum.ScrollingDirection.Y
@@ -672,7 +705,7 @@ local aimTab = createTab("Aim", "Аим", 2, false)
 local worldTab = createTab("World", "Мир", 3, false)
 local musicTab = createTab("Music", "Музыка", 4, false)
 local menuTab = createTab("Menu", "Меню", 5, false)
-local snakeTab = createTab("Snake", "Змейка", 6, true)
+local gamesTab = createTab("Games", "Игры", 6, true)
 
 local grids = {}
 local function getGrid(tab)
@@ -915,7 +948,7 @@ frame:GetPropertyChangedSignal("Visible"):Connect(function()
 	refreshAimButton()
 end)
 
--- ===================== ВКЛАДКИ =====================
+-- ===================== ВКЛАДКИ ОСНОВНОГО МЕНЮ =====================
 createToggle(visualTab, "ESP", "Боксы")
 createToggle(visualTab, "Chams", "Свечение")
 createToggle(visualTab, "AdminCheck", "Невидимки (MOD)")
@@ -933,13 +966,10 @@ createToggle(visualTab, "LongKillMeme", "Мем килл")
 
 local fBotsBtn = gridButton(visualTab, "Фильтр ботов ▾", C.btn)
 fBotsBtn.Activated:Connect(function() openFilterPopup("Боты (ВХ)", knownBotTypes, botShowFilter) end)
-
 local fNotifyBtn = gridButton(visualTab, "Оповещения ▾", C.btn)
 fNotifyBtn.Activated:Connect(function() openFilterPopup("Оповещения ботов", knownBotTypes, botNotifyFilter) end)
-
 local fBoxBtn = gridButton(visualTab, "Фильтр боксов ▾", C.btn)
 fBoxBtn.Activated:Connect(function() openFilterPopup("Ящики/Боксы", knownBoxTypes, boxShowFilter) end)
-
 local fLootBtn = gridButton(visualTab, "Фильтр лута ▾", C.btn)
 fLootBtn.Activated:Connect(function() openFilterPopup("Лут (без ганов)", knownLootTypes, lootShowFilter) end)
 
@@ -970,9 +1000,7 @@ createToggle(aimTab, "AimBot", "Аимбот", function(on)
 end)
 createToggle(aimTab, "BotAim", "Аим по ботам")
 createToggle(aimTab, "NoRecoil", "No H/V Recoil")
-createToggle(aimTab, "AimToggleMode", "AIM-свитч", function()
-	setAiming(false)
-end)
+createToggle(aimTab, "AimToggleMode", "AIM-свитч", function() setAiming(false) end)
 createToggle(aimTab, "DrawFOV", "FOV-круг")
 createToggle(aimTab, "AimLock", "Захват цели")
 createToggle(aimTab, "AimNearCrosshair", "Цель: к прицелу")
@@ -989,19 +1017,11 @@ partBtn.Activated:Connect(function()
 end)
 
 local resetAimBtn = gridButton(aimTab, "↺ AIM на место", Color3.fromRGB(92, 68, 215))
-resetAimBtn.Activated:Connect(function()
-	aimBtn.Position = AIM_BTN_DEFAULT
-end)
+resetAimBtn.Activated:Connect(function() aimBtn.Position = AIM_BTN_DEFAULT end)
 
-createSlider(aimTab, "Радиус FOV", 10, 500, aimOptions.FOV, function(v)
-	aimOptions.FOV = v
-end)
-createSlider(aimTab, "Плавность (больше = мягче)", 1, 20, aimOptions.Smoothness, function(v)
-	aimOptions.Smoothness = v
-end)
-createSlider(aimTab, "Сила No H/V Recoil", 1, 10, settings.RecoilStrength, function(v)
-	settings.RecoilStrength = v
-end)
+createSlider(aimTab, "Радиус FOV", 10, 500, aimOptions.FOV, function(v) aimOptions.FOV = v end)
+createSlider(aimTab, "Плавность (больше = мягче)", 1, 20, aimOptions.Smoothness, function(v) aimOptions.Smoothness = v end)
+createSlider(aimTab, "Сила No H/V Recoil", 1, 10, settings.RecoilStrength, function(v) settings.RecoilStrength = v end)
 
 -- Мир
 createToggle(worldTab, "NoFog", "Без тумана", applyNoFog)
@@ -1050,10 +1070,7 @@ playBtn.Activated:Connect(function()
 	end
 	playBtn.BackgroundColor3 = musicOn and C.on or IDLE_BTN
 end)
-createToggle(musicTab, "MusicLooped", "Повтор", function(on)
-	boombox.Looped = on
-end)
-
+createToggle(musicTab, "MusicLooped", "Повтор", function(on) boombox.Looped = on end)
 createSlider(musicTab, "Громкость", 0, 10, settings.MusicVolume, function(v)
 	settings.MusicVolume = v
 	boombox.Volume = v / 10
@@ -1066,9 +1083,7 @@ resetMenuBtn.Activated:Connect(function()
 	frame.Position = UDim2.fromScale(0.5, 0.5)
 end)
 local resetAimBtn2 = gridButton(menuTab, "↺ Кнопка AIM", Color3.fromRGB(92, 68, 215))
-resetAimBtn2.Activated:Connect(function()
-	aimBtn.Position = AIM_BTN_DEFAULT
-end)
+resetAimBtn2.Activated:Connect(function() aimBtn.Position = AIM_BTN_DEFAULT end)
 
 local methodBtn = gridButton(menuTab, "", C.btn)
 local function refreshMethodBtn()
@@ -1092,31 +1107,119 @@ end)
 
 local quitBtn = gridButton(menuTab, "Quit", Color3.fromRGB(168, 48, 56))
 
--- ===================== ВКЛАДКА ЗМЕЙКА =====================
-local SNAKE_COLS, SNAKE_ROWS = 18, 12
-local snakeTopBar = Instance.new("Frame")
-snakeTopBar.Size = UDim2.new(1, 0, 0, 26)
-snakeTopBar.BackgroundColor3 = C.bar
-snakeTopBar.BorderSizePixel = 0
-snakeTopBar.ZIndex = 22
-addCorner(snakeTopBar, 7)
-snakeTopBar.Parent = snakeTab
+-- ===================== ВКЛАДКА ИГРЫ (ЗМЕЙКА + 10 ИГР) =====================
+local gameBar = Instance.new("Frame")
+gameBar.Size = UDim2.new(1, 0, 0, 24)
+gameBar.BackgroundColor3 = C.bar
+gameBar.BorderSizePixel = 0
+gameBar.ZIndex = 22
+addCorner(gameBar, 7)
+gameBar.Parent = gamesTab
 
+local backToGamesBtn = Instance.new("TextButton")
+backToGamesBtn.Size = UDim2.fromOffset(74, 18)
+backToGamesBtn.Position = UDim2.fromOffset(4, 3)
+backToGamesBtn.Text = "← Список"
+backToGamesBtn.TextColor3 = WHITE
+backToGamesBtn.Font = Enum.Font.GothamBold
+backToGamesBtn.TextSize = 10
+backToGamesBtn.BackgroundColor3 = C.btn
+backToGamesBtn.BorderSizePixel = 0
+backToGamesBtn.ZIndex = 23
+backToGamesBtn.Visible = false
+addCorner(backToGamesBtn, 5)
+backToGamesBtn.Parent = gameBar
+
+local gameTitleLbl = Instance.new("TextLabel")
+gameTitleLbl.Size = UDim2.new(1, -86, 1, 0)
+gameTitleLbl.Position = UDim2.fromOffset(82, 0)
+gameTitleLbl.BackgroundTransparency = 1
+gameTitleLbl.Text = "Игры (11)"
+gameTitleLbl.TextColor3 = C.text
+gameTitleLbl.Font = Enum.Font.GothamBold
+gameTitleLbl.TextSize = 11
+gameTitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+gameTitleLbl.ZIndex = 23
+gameTitleLbl.Parent = gameBar
+
+local gameViews = {}
+
+local gameHub = Instance.new("ScrollingFrame")
+gameHub.Size = UDim2.new(1, 0, 1, -28)
+gameHub.Position = UDim2.fromOffset(0, 28)
+gameHub.BackgroundTransparency = 1
+gameHub.BorderSizePixel = 0
+gameHub.ScrollBarThickness = 4
+gameHub.AutomaticCanvasSize = Enum.AutomaticSize.Y
+gameHub.CanvasSize = UDim2.new()
+gameHub.ZIndex = 22
+gameHub.Parent = gamesTab
+gameViews["Hub"] = gameHub
+
+local hubGrid = Instance.new("UIGridLayout")
+hubGrid.CellSize = UDim2.new(0.5, -4, 0, 29)
+hubGrid.CellPadding = UDim2.fromOffset(6, 5)
+hubGrid.SortOrder = Enum.SortOrder.LayoutOrder
+hubGrid.Parent = gameHub
+
+local function makeGameView(id)
+	local v = Instance.new("Frame")
+	v.Size = UDim2.new(1, 0, 1, -28)
+	v.Position = UDim2.fromOffset(0, 28)
+	v.BackgroundTransparency = 1
+	v.Visible = false
+	v.ZIndex = 22
+	v.Parent = gamesTab
+	gameViews[id] = v
+	return v
+end
+
+local function openGame(id, titleText)
+	activeGameName = id
+	for k, v in pairs(gameViews) do v.Visible = (k == id) end
+	backToGamesBtn.Visible = (id ~= "Hub")
+	gameTitleLbl.Text = titleText
+	if id ~= "Snake" then snakePaused = true end
+end
+
+backToGamesBtn.Activated:Connect(function() openGame("Hub", "Игры (11)") end)
+
+local function addHubButton(id, labelText, order, onOpen)
+	local b = Instance.new("TextButton")
+	b.LayoutOrder = order
+	b.Text = labelText
+	b.TextColor3 = WHITE
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 11
+	b.BackgroundColor3 = C.btn
+	b.BorderSizePixel = 0
+	b.ZIndex = 23
+	addCorner(b, 7)
+	b.Parent = gameHub
+	b.Activated:Connect(function()
+		openGame(id, labelText)
+		if onOpen then onOpen() end
+	end)
+	return b
+end
+
+-- ---- 1. Змейка ----
+local snakeView = makeGameView("Snake")
+local SNAKE_COLS, SNAKE_ROWS = 18, 12
 local snakeScoreLbl = Instance.new("TextLabel")
-snakeScoreLbl.Size = UDim2.new(0.55, -8, 1, 0)
-snakeScoreLbl.Position = UDim2.fromOffset(8, 0)
+snakeScoreLbl.Size = UDim2.new(0.55, 0, 0, 22)
 snakeScoreLbl.BackgroundTransparency = 1
-snakeScoreLbl.Text = "Счёт: 0  |  Рекорд: 0"
+snakeScoreLbl.Text = "Счёт: 0 | Рекорд: 0"
 snakeScoreLbl.TextColor3 = WHITE
 snakeScoreLbl.Font = Enum.Font.GothamBold
-snakeScoreLbl.TextSize = 11
+snakeScoreLbl.TextSize = 10
 snakeScoreLbl.TextXAlignment = Enum.TextXAlignment.Left
 snakeScoreLbl.ZIndex = 23
-snakeScoreLbl.Parent = snakeTopBar
+snakeScoreLbl.Parent = snakeView
 
 local snakeStartBtn = Instance.new("TextButton")
-snakeStartBtn.Size = UDim2.new(0, 74, 0, 20)
-snakeStartBtn.Position = UDim2.new(1, -156, 0, 3)
+snakeStartBtn.Size = UDim2.fromOffset(66, 20)
+snakeStartBtn.Position = UDim2.new(1, -138, 0, 1)
 snakeStartBtn.Text = "Старт"
 snakeStartBtn.TextColor3 = WHITE
 snakeStartBtn.Font = Enum.Font.GothamBold
@@ -1125,11 +1228,11 @@ snakeStartBtn.BackgroundColor3 = C.on
 snakeStartBtn.BorderSizePixel = 0
 snakeStartBtn.ZIndex = 23
 addCorner(snakeStartBtn, 6)
-snakeStartBtn.Parent = snakeTopBar
+snakeStartBtn.Parent = snakeView
 
 local snakeRestartBtn = Instance.new("TextButton")
-snakeRestartBtn.Size = UDim2.new(0, 74, 0, 20)
-snakeRestartBtn.Position = UDim2.new(1, -78, 0, 3)
+snakeRestartBtn.Size = UDim2.fromOffset(66, 20)
+snakeRestartBtn.Position = UDim2.new(1, -68, 0, 1)
 snakeRestartBtn.Text = "Рестарт"
 snakeRestartBtn.TextColor3 = WHITE
 snakeRestartBtn.Font = Enum.Font.GothamBold
@@ -1138,107 +1241,78 @@ snakeRestartBtn.BackgroundColor3 = C.accent
 snakeRestartBtn.BorderSizePixel = 0
 snakeRestartBtn.ZIndex = 23
 addCorner(snakeRestartBtn, 6)
-snakeRestartBtn.Parent = snakeTopBar
+snakeRestartBtn.Parent = snakeView
 
 local snakeBoard = Instance.new("Frame")
-snakeBoard.Size = UDim2.new(1, -94, 1, -32)
-snakeBoard.Position = UDim2.fromOffset(0, 32)
+snakeBoard.Size = UDim2.new(1, -92, 1, -26)
+snakeBoard.Position = UDim2.fromOffset(0, 26)
 snakeBoard.BackgroundColor3 = Color3.fromRGB(15, 17, 23)
 snakeBoard.BorderSizePixel = 0
 snakeBoard.ClipsDescendants = true
 snakeBoard.ZIndex = 22
 addCorner(snakeBoard, 8)
 addStroke(snakeBoard, C.line, 1)
-snakeBoard.Parent = snakeTab
+snakeBoard.Parent = snakeView
 
 local snakePad = Instance.new("Frame")
-snakePad.Size = UDim2.new(0, 88, 1, -32)
-snakePad.Position = UDim2.new(1, -88, 0, 32)
+snakePad.Size = UDim2.new(0, 88, 1, -26)
+snakePad.Position = UDim2.new(1, -88, 0, 26)
 snakePad.BackgroundTransparency = 1
 snakePad.ZIndex = 22
-snakePad.Parent = snakeTab
+snakePad.Parent = snakeView
 
-local function makeDirBtn(txt, pos, dir)
+local function makeSmallBtn(parent, txt, size, pos, bg)
 	local b = Instance.new("TextButton")
-	b.Size = UDim2.fromOffset(28, 28)
+	b.Size = size
 	b.Position = pos
 	b.Text = txt
 	b.TextColor3 = WHITE
 	b.Font = Enum.Font.GothamBold
-	b.TextSize = 13
-	b.BackgroundColor3 = C.btn
+	b.TextSize = 12
+	b.BackgroundColor3 = bg or C.btn
 	b.BorderSizePixel = 0
 	b.ZIndex = 24
 	addCorner(b, 6)
-	b.Parent = snakePad
-	b.Activated:Connect(function()
-		if snakePaused then return end
-		-- задаётся ниже
-		b:SetAttribute("DirX", dir.X)
-		b:SetAttribute("DirY", dir.Y)
-	end)
+	b.Parent = parent
 	return b
 end
 
-local snakeDir = Vector2.new(1, 0)
-local snakeNextDir = Vector2.new(1, 0)
-local snakeBody = {}
-local snakeFood = Vector2.new(10, 6)
-local snakeScore = 0
-local snakeBest = 0
-local snakeGameOver = false
-local snakeAcc = 0
+local snakeDir, snakeNextDir = Vector2.new(1, 0), Vector2.new(1, 0)
+local snakeBody, snakeFood = {}, Vector2.new(10, 6)
+local snakeScore, snakeBest, snakeGameOver, snakeAcc = 0, 0, false, 0
 local snakeCells = {}
 
 local function setSnakeDir(nx, ny)
-	if snakeGameOver then return end
-	if nx == -snakeDir.X and ny == -snakeDir.Y then return end
+	if snakeGameOver or (nx == -snakeDir.X and ny == -snakeDir.Y) then return end
 	snakeNextDir = Vector2.new(nx, ny)
 end
-
-local upBtn = makeDirBtn("▲", UDim2.fromOffset(30, 12), Vector2.new(0, -1))
-local downBtn = makeDirBtn("▼", UDim2.fromOffset(30, 74), Vector2.new(0, 1))
-local leftBtn = makeDirBtn("◀", UDim2.fromOffset(0, 43), Vector2.new(-1, 0))
-local rightBtn = makeDirBtn("▶", UDim2.fromOffset(60, 43), Vector2.new(1, 0))
-upBtn.Activated:Connect(function() setSnakeDir(0, -1) end)
-downBtn.Activated:Connect(function() setSnakeDir(0, 1) end)
-leftBtn.Activated:Connect(function() setSnakeDir(-1, 0) end)
-rightBtn.Activated:Connect(function() setSnakeDir(1, 0) end)
+makeSmallBtn(snakePad, "▲", UDim2.fromOffset(28, 28), UDim2.fromOffset(30, 8)).Activated:Connect(function() setSnakeDir(0, -1) end)
+makeSmallBtn(snakePad, "▼", UDim2.fromOffset(28, 28), UDim2.fromOffset(30, 70)).Activated:Connect(function() setSnakeDir(0, 1) end)
+makeSmallBtn(snakePad, "◀", UDim2.fromOffset(28, 28), UDim2.fromOffset(0, 39)).Activated:Connect(function() setSnakeDir(-1, 0) end)
+makeSmallBtn(snakePad, "▶", UDim2.fromOffset(28, 28), UDim2.fromOffset(60, 39)).Activated:Connect(function() setSnakeDir(1, 0) end)
 
 local function spawnSnakeFood()
 	for _ = 1, 100 do
-		local fx = math.random(1, SNAKE_COLS)
-		local fy = math.random(1, SNAKE_ROWS)
+		local fx, fy = math.random(1, SNAKE_COLS), math.random(1, SNAKE_ROWS)
 		local busy = false
-		for _, seg in ipairs(snakeBody) do
-			if seg.X == fx and seg.Y == fy then busy = true break end
-		end
-		if not busy then
-			snakeFood = Vector2.new(fx, fy)
-			return
-		end
+		for _, seg in ipairs(snakeBody) do if seg.X == fx and seg.Y == fy then busy = true break end end
+		if not busy then snakeFood = Vector2.new(fx, fy) return end
 	end
 end
 
 local function renderSnake()
 	for _, cell in ipairs(snakeCells) do cell:Destroy() end
 	table.clear(snakeCells)
-
-	local bw = math.max(1, snakeBoard.AbsoluteSize.X)
-	local bh = math.max(1, snakeBoard.AbsoluteSize.Y)
-	local cw = bw / SNAKE_COLS
-	local ch = bh / SNAKE_ROWS
-
-	local foodFrame = Instance.new("Frame")
-	foodFrame.Size = UDim2.fromOffset(math.max(4, cw - 2), math.max(4, ch - 2))
-	foodFrame.Position = UDim2.fromOffset((snakeFood.X - 1) * cw + 1, (snakeFood.Y - 1) * ch + 1)
-	foodFrame.BackgroundColor3 = Color3.fromRGB(255, 75, 85)
-	foodFrame.BorderSizePixel = 0
-	foodFrame.ZIndex = 23
-	addCorner(foodFrame, 4)
-	foodFrame.Parent = snakeBoard
-	snakeCells[#snakeCells + 1] = foodFrame
-
+	local cw, ch = math.max(1, snakeBoard.AbsoluteSize.X) / SNAKE_COLS, math.max(1, snakeBoard.AbsoluteSize.Y) / SNAKE_ROWS
+	local foodF = Instance.new("Frame")
+	foodF.Size = UDim2.fromOffset(math.max(4, cw - 2), math.max(4, ch - 2))
+	foodF.Position = UDim2.fromOffset((snakeFood.X - 1) * cw + 1, (snakeFood.Y - 1) * ch + 1)
+	foodF.BackgroundColor3 = Color3.fromRGB(255, 75, 85)
+	foodF.BorderSizePixel = 0
+	foodF.ZIndex = 23
+	addCorner(foodF, 4)
+	foodF.Parent = snakeBoard
+	snakeCells[#snakeCells + 1] = foodF
 	for i, seg in ipairs(snakeBody) do
 		local f = Instance.new("Frame")
 		f.Size = UDim2.fromOffset(math.max(4, cw - 2), math.max(4, ch - 2))
@@ -1250,36 +1324,555 @@ local function renderSnake()
 		f.Parent = snakeBoard
 		snakeCells[#snakeCells + 1] = f
 	end
-
-	snakeScoreLbl.Text = string.format("Счёт: %d  |  Рекорд: %d%s", snakeScore, snakeBest, snakeGameOver and "  [GG]" or "")
+	snakeScoreLbl.Text = string.format("Счёт: %d | Рекорд: %d%s", snakeScore, snakeBest, snakeGameOver and " [GG]" or "")
 end
 
 local function resetSnake(startNow)
 	snakeBody = { Vector2.new(6, 6), Vector2.new(5, 6), Vector2.new(4, 6) }
-	snakeDir = Vector2.new(1, 0)
-	snakeNextDir = Vector2.new(1, 0)
-	snakeScore = 0
-	snakeGameOver = false
-	snakeAcc = 0
+	snakeDir, snakeNextDir = Vector2.new(1, 0), Vector2.new(1, 0)
+	snakeScore, snakeGameOver, snakeAcc = 0, false, 0
 	snakePaused = not startNow
 	snakeStartBtn.Text = snakePaused and "Старт" or "Пауза"
 	spawnSnakeFood()
 	renderSnake()
 end
-
 snakeStartBtn.Activated:Connect(function()
-	if snakeGameOver then
-		resetSnake(true)
-		return
-	end
+	if snakeGameOver then resetSnake(true) return end
 	snakePaused = not snakePaused
 	snakeStartBtn.Text = snakePaused and "Старт" or "Пауза"
 end)
-snakeRestartBtn.Activated:Connect(function()
-	resetSnake(true)
-end)
-
+snakeRestartBtn.Activated:Connect(function() resetSnake(true) end)
 resetSnake(false)
+addHubButton("Snake", "1. Змейка", 1, renderSnake)
+
+-- ---- 2. 2048 ----
+local v2048 = makeGameView("G2048")
+local g2048ScoreLbl = Instance.new("TextLabel")
+g2048ScoreLbl.Size = UDim2.new(0.6, 0, 0, 22)
+g2048ScoreLbl.BackgroundTransparency = 1
+g2048ScoreLbl.Text = "Счёт: 0"
+g2048ScoreLbl.TextColor3 = WHITE
+g2048ScoreLbl.Font = Enum.Font.GothamBold
+g2048ScoreLbl.TextSize = 11
+g2048ScoreLbl.TextXAlignment = Enum.TextXAlignment.Left
+g2048ScoreLbl.ZIndex = 23
+g2048ScoreLbl.Parent = v2048
+
+local g2048Board = Instance.new("Frame")
+g2048Board.Size = UDim2.fromOffset(152, 152)
+g2048Board.Position = UDim2.fromOffset(0, 26)
+g2048Board.BackgroundColor3 = Color3.fromRGB(35, 38, 48)
+g2048Board.ZIndex = 22
+addCorner(g2048Board, 8)
+g2048Board.Parent = v2048
+
+local g2048GridLayout = Instance.new("UIGridLayout")
+g2048GridLayout.CellSize = UDim2.fromOffset(35, 35)
+g2048GridLayout.CellPadding = UDim2.fromOffset(3, 3)
+g2048GridLayout.Parent = g2048Board
+
+local g2048Cells = {}
+for i = 1, 16 do
+	local cell = Instance.new("TextLabel")
+	cell.BackgroundColor3 = Color3.fromRGB(52, 56, 70)
+	cell.TextColor3 = WHITE
+	cell.Font = Enum.Font.GothamBlack
+	cell.TextSize = 12
+	cell.Text = ""
+	cell.ZIndex = 23
+	addCorner(cell, 5)
+	cell.Parent = g2048Board
+	g2048Cells[i] = cell
+end
+
+local g2048Data, g2048Score = {}, 0
+local tileColors = {
+	[0] = Color3.fromRGB(52, 56, 70), [2] = Color3.fromRGB(90, 98, 120),
+	[4] = Color3.fromRGB(115, 102, 150), [8] = Color3.fromRGB(235, 145, 55),
+	[16] = Color3.fromRGB(240, 110, 50), [32] = Color3.fromRGB(235, 80, 65),
+	[64] = Color3.fromRGB(220, 50, 75), [128] = Color3.fromRGB(235, 195, 55),
+	[256] = Color3.fromRGB(225, 180, 35), [512] = Color3.fromRGB(60, 185, 120),
+	[1024] = Color3.fromRGB(45, 165, 220), [2048] = Color3.fromRGB(255, 215, 60),
+}
+local function render2048()
+	for r = 1, 4 do
+		for c = 1, 4 do
+			local v = g2048Data[r][c]
+			local lbl = g2048Cells[(r - 1) * 4 + c]
+			lbl.Text = v > 0 and tostring(v) or ""
+			lbl.BackgroundColor3 = tileColors[v] or Color3.fromRGB(165, 65, 235)
+		end
+	end
+	g2048ScoreLbl.Text = "Счёт: " .. g2048Score
+end
+local function spawn2048()
+	local empty = {}
+	for r = 1, 4 do for c = 1, 4 do if g2048Data[r][c] == 0 then empty[#empty + 1] = { r, c } end end end
+	if #empty > 0 then
+		local p = empty[math.random(1, #empty)]
+		g2048Data[p[1]][p[2]] = (math.random(1, 10) == 1) and 4 or 2
+	end
+end
+local function canMove2048()
+	for r = 1, 4 do
+		for c = 1, 4 do
+			if g2048Data[r][c] == 0 then return true end
+			if r < 4 and g2048Data[r][c] == g2048Data[r + 1][c] then return true end
+			if c < 4 and g2048Data[r][c] == g2048Data[r][c + 1] then return true end
+		end
+	end
+	return false
+end
+local function slideLine(line)
+	local vals, res = {}, { 0, 0, 0, 0 }
+	for i = 1, 4 do if line[i] > 0 then vals[#vals + 1] = line[i] end end
+	local w, i = 1, 1
+	while i <= #vals do
+		if i < #vals and vals[i] == vals[i + 1] then
+			res[w] = vals[i] * 2
+			g2048Score += res[w]
+			i += 2
+		else
+			res[w] = vals[i]
+			i += 1
+		end
+		w += 1
+	end
+	local changed = false
+	for k = 1, 4 do if res[k] ~= line[k] then changed = true break end end
+	return res, changed
+end
+local function reset2048()
+	g2048Score = 0
+	g2048Data = { { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 } }
+	spawn2048(); spawn2048(); render2048()
+end
+local function move2048(dir)
+	local moved = false
+	if dir == "L" or dir == "R" then
+		for r = 1, 4 do
+			local line = {}
+			for c = 1, 4 do line[c] = (dir == "L") and g2048Data[r][c] or g2048Data[r][5 - c] end
+			local res, ch = slideLine(line)
+			if ch then moved = true end
+			for c = 1, 4 do if dir == "L" then g2048Data[r][c] = res[c] else g2048Data[r][5 - c] = res[c] end end
+		end
+	else
+		for c = 1, 4 do
+			local line = {}
+			for r = 1, 4 do line[r] = (dir == "U") and g2048Data[r][c] or g2048Data[5 - r][c] end
+			local res, ch = slideLine(line)
+			if ch then moved = true end
+			for r = 1, 4 do if dir == "U" then g2048Data[r][c] = res[r] else g2048Data[5 - r][c] = res[r] end end
+		end
+	end
+	if moved then spawn2048(); render2048() end
+	if not canMove2048() then triggerLoshpedScreen(); reset2048() end
+end
+makeSmallBtn(v2048, "Рестарт", UDim2.fromOffset(74, 20), UDim2.new(1, -74, 0, 1), C.accent).Activated:Connect(reset2048)
+local pad2048 = Instance.new("Frame")
+pad2048.Size = UDim2.fromOffset(100, 110)
+pad2048.Position = UDim2.fromOffset(168, 46)
+pad2048.BackgroundTransparency = 1
+pad2048.Parent = v2048
+makeSmallBtn(pad2048, "▲", UDim2.fromOffset(32, 32), UDim2.fromOffset(34, 0)).Activated:Connect(function() move2048("U") end)
+makeSmallBtn(pad2048, "▼", UDim2.fromOffset(32, 32), UDim2.fromOffset(34, 68)).Activated:Connect(function() move2048("D") end)
+makeSmallBtn(pad2048, "◀", UDim2.fromOffset(32, 32), UDim2.fromOffset(0, 34)).Activated:Connect(function() move2048("L") end)
+makeSmallBtn(pad2048, "▶", UDim2.fromOffset(32, 32), UDim2.fromOffset(68, 34)).Activated:Connect(function() move2048("R") end)
+reset2048()
+addHubButton("G2048", "2. 2048", 2)
+
+-- ---- 3. Сапёр (5x5, 5 мин) ----
+local vMine = makeGameView("Mines")
+local mineInfo = Instance.new("TextLabel")
+mineInfo.Size = UDim2.new(0.65, 0, 0, 22)
+mineInfo.BackgroundTransparency = 1
+mineInfo.Text = "Мин: 5 | Открой 20"
+mineInfo.TextColor3 = WHITE
+mineInfo.Font = Enum.Font.GothamBold
+mineInfo.TextSize = 11
+mineInfo.TextXAlignment = Enum.TextXAlignment.Left
+mineInfo.ZIndex = 23
+mineInfo.Parent = vMine
+local mineGrid = Instance.new("Frame")
+mineGrid.Size = UDim2.fromOffset(156, 156)
+mineGrid.Position = UDim2.fromOffset(0, 26)
+mineGrid.BackgroundTransparency = 1
+mineGrid.Parent = vMine
+local mineGL = Instance.new("UIGridLayout")
+mineGL.CellSize = UDim2.fromOffset(29, 29)
+mineGL.CellPadding = UDim2.fromOffset(2, 2)
+mineGL.Parent = mineGrid
+local mines, mineBtns, mineSafeLeft = {}, {}, 20
+local function resetMines()
+	table.clear(mines); mineSafeLeft = 20; mineInfo.Text = "Мин: 5 | Осталось: 20"
+	while (function() local c = 0; for _ in pairs(mines) do c += 1 end return c end)() < 5 do
+		mines[math.random(1, 25)] = true
+	end
+	for i = 1, 25 do
+		local b = mineBtns[i]
+		b.Text = ""
+		b.BackgroundColor3 = C.btn
+		b.Active = true
+	end
+end
+for i = 1, 25 do
+	local b = Instance.new("TextButton")
+	b.Text = ""
+	b.TextColor3 = WHITE
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 12
+	b.BackgroundColor3 = C.btn
+	b.ZIndex = 23
+	addCorner(b, 5)
+	b.Parent = mineGrid
+	mineBtns[i] = b
+	b.Activated:Connect(function()
+		if not b.Active then return end
+		b.Active = false
+		if mines[i] then
+			b.Text = "💣"; b.BackgroundColor3 = C.off
+			triggerLoshpedScreen(); resetMines()
+		else
+			mineSafeLeft -= 1
+			b.Text = "✓"; b.BackgroundColor3 = C.on
+			mineInfo.Text = mineSafeLeft == 0 and "ПОБЕДА!" or ("Мин: 5 | Осталось: " .. mineSafeLeft)
+		end
+	end)
+end
+makeSmallBtn(vMine, "Рестарт", UDim2.fromOffset(74, 20), UDim2.new(1, -74, 0, 1), C.accent).Activated:Connect(resetMines)
+resetMines()
+addHubButton("Mines", "3. Сапёр", 3)
+
+-- ---- 4. Крестики-нолики ----
+local vTTT = makeGameView("TTT")
+local tttInfo = Instance.new("TextLabel")
+tttInfo.Size = UDim2.new(0.65, 0, 0, 22)
+tttInfo.BackgroundTransparency = 1
+tttInfo.Text = "Твой ход: X"
+tttInfo.TextColor3 = WHITE
+tttInfo.Font = Enum.Font.GothamBold
+tttInfo.TextSize = 11
+tttInfo.TextXAlignment = Enum.TextXAlignment.Left
+tttInfo.ZIndex = 23
+tttInfo.Parent = vTTT
+local tttGrid = Instance.new("Frame")
+tttGrid.Size = UDim2.fromOffset(144, 144)
+tttGrid.Position = UDim2.fromOffset(0, 28)
+tttGrid.BackgroundTransparency = 1
+tttGrid.Parent = vTTT
+local tttGL = Instance.new("UIGridLayout")
+tttGL.CellSize = UDim2.fromOffset(44, 44)
+tttGL.CellPadding = UDim2.fromOffset(5, 5)
+tttGL.Parent = tttGrid
+local tttState, tttBtns = {}, {}
+local tttWins = { {1,2,3},{4,5,6},{7,8,9},{1,4,7},{2,5,8},{3,6,9},{1,5,9},{3,5,7} }
+local function checkTTT(p)
+	for _, w in ipairs(tttWins) do
+		if tttState[w[1]] == p and tttState[w[2]] == p and tttState[w[3]] == p then return true end
+	end
+	return false
+end
+local function resetTTT()
+	for i = 1, 9 do tttState[i] = nil; tttBtns[i].Text = ""; tttBtns[i].BackgroundColor3 = C.btn end
+	tttInfo.Text = "Твой ход: X"
+end
+for i = 1, 9 do
+	local b = Instance.new("TextButton")
+	b.Text = ""
+	b.TextColor3 = WHITE
+	b.Font = Enum.Font.GothamBlack
+	b.TextSize = 22
+	b.BackgroundColor3 = C.btn
+	b.ZIndex = 23
+	addCorner(b, 7)
+	b.Parent = tttGrid
+	tttBtns[i] = b
+	b.Activated:Connect(function()
+		if tttState[i] then return end
+		tttState[i] = "X"; b.Text = "X"; b.BackgroundColor3 = C.accent
+		if checkTTT("X") then tttInfo.Text = "ТЫ ВЫИГРАЛ!"; return end
+		local empty = {}
+		for k = 1, 9 do if not tttState[k] then empty[#empty + 1] = k end end
+		if #empty == 0 then tttInfo.Text = "НИЧЬЯ!"; return end
+		local ai = empty[math.random(1, #empty)]
+		tttState[ai] = "O"; tttBtns[ai].Text = "O"; tttBtns[ai].BackgroundColor3 = C.off
+		if checkTTT("O") then triggerLoshpedScreen(); resetTTT() end
+	end)
+end
+makeSmallBtn(vTTT, "Рестарт", UDim2.fromOffset(74, 20), UDim2.new(1, -74, 0, 1), C.accent).Activated:Connect(resetTTT)
+addHubButton("TTT", "4. Крестики", 4)
+
+-- ---- 5. Кликер (30 кликов за 10 сек) ----
+local vClick = makeGameView("Clicker")
+local clickInfo = Instance.new("TextLabel")
+clickInfo.Size = UDim2.new(1, 0, 0, 24)
+clickInfo.BackgroundTransparency = 1
+clickInfo.Text = "Набей 30 кликов за 10 сек!"
+clickInfo.TextColor3 = WHITE
+clickInfo.Font = Enum.Font.GothamBold
+clickInfo.TextSize = 12
+clickInfo.ZIndex = 23
+clickInfo.Parent = vClick
+local clickCount, clickActive, clickToken = 0, false, 0
+local clickBtn = makeSmallBtn(vClick, "КЛИКАЙ!", UDim2.fromOffset(170, 80), UDim2.new(0.5, -85, 0.5, -20), C.on)
+clickBtn.TextSize = 20
+clickBtn.Activated:Connect(function()
+	if not clickActive then
+		clickActive = true; clickCount = 0; clickToken += 1
+		local tk = clickToken
+		task.delay(10, function()
+			if tk == clickToken and clickActive then
+				clickActive = false
+				if clickCount < 30 then triggerLoshpedScreen() end
+				clickInfo.Text = "Набей 30 кликов за 10 сек! (было: " .. clickCount .. ")"
+			end
+		end)
+	end
+	clickCount += 1
+	clickInfo.Text = "Кликов: " .. clickCount .. " / 30"
+	if clickCount >= 30 then
+		clickActive = false; clickToken += 1
+		clickInfo.Text = "ПОБЕДА! 30 кликов!"
+	end
+end)
+addHubButton("Clicker", "5. Кликер", 5)
+
+-- ---- 6. Реакция ----
+local vReact = makeGameView("Reaction")
+local reactInfo = Instance.new("TextLabel")
+reactInfo.Size = UDim2.new(1, 0, 0, 24)
+reactInfo.BackgroundTransparency = 1
+reactInfo.Text = "Жми на зелёный (рано = ЛОШПЕД)"
+reactInfo.TextColor3 = WHITE
+reactInfo.Font = Enum.Font.GothamBold
+reactInfo.TextSize = 11
+reactInfo.ZIndex = 23
+reactInfo.Parent = vReact
+local reactState, reactTime, reactTok = "idle", 0, 0
+local reactBtn = makeSmallBtn(vReact, "СТАРТ", UDim2.fromOffset(190, 90), UDim2.new(0.5, -95, 0.5, -25), C.accent)
+reactBtn.Activated:Connect(function()
+	if reactState == "idle" then
+		reactState = "wait"; reactBtn.Text = "ЖДИ..."; reactBtn.BackgroundColor3 = C.off
+		reactTok += 1; local tk = reactTok
+		task.delay(math.random(15, 40) / 10, function()
+			if tk == reactTok and reactState == "wait" then
+				reactState = "go"; reactTime = os.clock()
+				reactBtn.Text = "ЖМИ!"; reactBtn.BackgroundColor3 = C.on
+			end
+		end)
+	elseif reactState == "wait" then
+		reactState = "idle"; reactTok += 1
+		reactBtn.Text = "СТАРТ"; reactBtn.BackgroundColor3 = C.accent
+		triggerLoshpedScreen()
+	elseif reactState == "go" then
+		local ms = math.floor((os.clock() - reactTime) * 1000)
+		reactState = "idle"; reactBtn.Text = "СТАРТ"; reactBtn.BackgroundColor3 = C.accent
+		reactInfo.Text = "Реакция: " .. ms .. " мс"
+		if ms > 600 then triggerLoshpedScreen() end
+	end
+end)
+addHubButton("Reaction", "6. Реакция", 6)
+
+-- ---- 7. Угадай число (1-50, 5 попыток) ----
+local vGuess = makeGameView("Guess")
+local guessSecret, guessTries = math.random(1, 50), 5
+local guessInfo = Instance.new("TextLabel")
+guessInfo.Size = UDim2.new(1, 0, 0, 26)
+guessInfo.BackgroundTransparency = 1
+guessInfo.Text = "Угадай 1–50 (попыток: 5)"
+guessInfo.TextColor3 = WHITE
+guessInfo.Font = Enum.Font.GothamBold
+guessInfo.TextSize = 12
+guessInfo.ZIndex = 23
+guessInfo.Parent = vGuess
+local guessBox = Instance.new("TextBox")
+guessBox.Size = UDim2.fromOffset(120, 32)
+guessBox.Position = UDim2.new(0.5, -125, 0, 48)
+guessBox.PlaceholderText = "1–50"
+guessBox.Text = ""
+guessBox.TextColor3 = WHITE
+guessBox.BackgroundColor3 = Color3.fromRGB(34, 37, 46)
+guessBox.Font = Enum.Font.GothamBold
+guessBox.TextSize = 14
+guessBox.ZIndex = 23
+addCorner(guessBox, 7)
+guessBox.Parent = vGuess
+local function resetGuess()
+	guessSecret = math.random(1, 50); guessTries = 5
+	guessInfo.Text = "Угадай 1–50 (попыток: 5)"; guessBox.Text = ""
+end
+makeSmallBtn(vGuess, "Проверить", UDim2.fromOffset(110, 32), UDim2.new(0.5, 5, 0, 48), C.on).Activated:Connect(function()
+	local n = tonumber(guessBox.Text)
+	if not n then return end
+	if n == guessSecret then
+		guessInfo.Text = "УГАДАЛ! (" .. guessSecret .. ")"
+		resetGuess()
+	else
+		guessTries -= 1
+		if guessTries <= 0 then
+			triggerLoshpedScreen(); resetGuess()
+		else
+			guessInfo.Text = (n < guessSecret and "Больше!" or "Меньше!") .. " Попыток: " .. guessTries
+		end
+	end
+end)
+addHubButton("Guess", "7. Угадай число", 7, resetGuess)
+
+-- ---- 8. КНБ (Камень-Ножницы-Бумага) ----
+local vRPS = makeGameView("RPS")
+local rpsInfo = Instance.new("TextLabel")
+rpsInfo.Size = UDim2.new(1, 0, 0, 32)
+rpsInfo.BackgroundTransparency = 1
+rpsInfo.Text = "Выбери ход:"
+rpsInfo.TextColor3 = WHITE
+rpsInfo.Font = Enum.Font.GothamBold
+rpsInfo.TextSize = 12
+rpsInfo.ZIndex = 23
+rpsInfo.Parent = vRPS
+local rpsNames = { "Камень", "Ножницы", "Бумага" }
+for idx, nm in ipairs(rpsNames) do
+	makeSmallBtn(vRPS, nm, UDim2.fromOffset(100, 42), UDim2.new(0, (idx - 1) * 112 + 8, 0, 56), C.accent).Activated:Connect(function()
+		local bot = math.random(1, 3)
+		if idx == bot then
+			rpsInfo.Text = "Ничья! Бот: " .. rpsNames[bot]
+		elseif (idx == 1 and bot == 2) or (idx == 2 and bot == 3) or (idx == 3 and bot == 1) then
+			rpsInfo.Text = "ПОБЕДА! Бот: " .. rpsNames[bot]
+		else
+			rpsInfo.Text = "ПРОИГРАЛ! Бот: " .. rpsNames[bot]
+			triggerLoshpedScreen()
+		end
+	end)
+end
+addHubButton("RPS", "8. КНБ", 8)
+
+-- ---- 9. Математика ----
+local vMath = makeGameView("Math")
+local mathAns = 0
+local mathInfo = Instance.new("TextLabel")
+mathInfo.Size = UDim2.new(1, 0, 0, 28)
+mathInfo.BackgroundTransparency = 1
+mathInfo.Text = "2 + 2 = ?"
+mathInfo.TextColor3 = WHITE
+mathInfo.Font = Enum.Font.GothamBlack
+mathInfo.TextSize = 16
+mathInfo.ZIndex = 23
+mathInfo.Parent = vMath
+local mathOptBtns = {}
+local function newMathQ()
+	local a, b = math.random(3, 25), math.random(2, 20)
+	mathAns = a + b
+	mathInfo.Text = string.format("%d + %d = ?", a, b)
+	local wrong1, wrong2, wrong3 = mathAns + math.random(1, 5), mathAns - math.random(1, 4), mathAns + math.random(6, 10)
+	local opts = { mathAns, wrong1, wrong2, wrong3 }
+	for i = #opts, 2, -1 do local j = math.random(1, i); opts[i], opts[j] = opts[j], opts[i] end
+	for i = 1, 4 do
+		mathOptBtns[i].Text = tostring(opts[i])
+		mathOptBtns[i]:SetAttribute("Val", opts[i])
+	end
+end
+for i = 1, 4 do
+	local row = math.floor((i - 1) / 2)
+	local col = (i - 1) % 2
+	local b = makeSmallBtn(vMath, "", UDim2.fromOffset(120, 40), UDim2.fromOffset(42 + col * 136, 48 + row * 50), C.btn)
+	mathOptBtns[i] = b
+	b.Activated:Connect(function()
+		if b:GetAttribute("Val") == mathAns then
+			newMathQ()
+		else
+			triggerLoshpedScreen(); newMathQ()
+		end
+	end)
+end
+newMathQ()
+addHubButton("Math", "9. Математика", 9, newMathQ)
+
+-- ---- 10. Память (4x4, 8 попыток на ошибки) ----
+local vMem = makeGameView("Memory")
+local memInfo = Instance.new("TextLabel")
+memInfo.Size = UDim2.new(0.65, 0, 0, 22)
+memInfo.BackgroundTransparency = 1
+memInfo.Text = "Ошибок: 0 / 6"
+memInfo.TextColor3 = WHITE
+memInfo.Font = Enum.Font.GothamBold
+memInfo.TextSize = 11
+memInfo.TextXAlignment = Enum.TextXAlignment.Left
+memInfo.ZIndex = 23
+memInfo.Parent = vMem
+local memGrid = Instance.new("Frame")
+memGrid.Size = UDim2.fromOffset(148, 148)
+memGrid.Position = UDim2.fromOffset(0, 26)
+memGrid.BackgroundTransparency = 1
+memGrid.Parent = vMem
+local memGL = Instance.new("UIGridLayout")
+memGL.CellSize = UDim2.fromOffset(34, 34)
+memGL.CellPadding = UDim2.fromOffset(3, 3)
+memGL.Parent = memGrid
+local memVals, memBtns, memFirst, memMiss, memLock = {}, {}, nil, 0, false
+local function resetMem()
+	memVals = { 1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8 }
+	for i = #memVals, 2, -1 do local j = math.random(1, i); memVals[i], memVals[j] = memVals[j], memVals[i] end
+	memFirst, memMiss, memLock = nil, 0, false
+	memInfo.Text = "Ошибок: 0 / 6"
+	for i = 1, 16 do memBtns[i].Text = "?"; memBtns[i].BackgroundColor3 = C.btn; memBtns[i].Active = true end
+end
+for i = 1, 16 do
+	local b = Instance.new("TextButton")
+	b.Text = "?"; b.TextColor3 = WHITE; b.Font = Enum.Font.GothamBold; b.TextSize = 13
+	b.BackgroundColor3 = C.btn; b.ZIndex = 23; addCorner(b, 5); b.Parent = memGrid
+	memBtns[i] = b
+	b.Activated:Connect(function()
+		if memLock or not b.Active or i == memFirst then return end
+		b.Text = tostring(memVals[i]); b.BackgroundColor3 = C.accent
+		if not memFirst then
+			memFirst = i
+		else
+			local f = memFirst; memFirst = nil
+			if memVals[f] == memVals[i] then
+				memBtns[f].Active = false; b.Active = false
+				memBtns[f].BackgroundColor3 = C.on; b.BackgroundColor3 = C.on
+			else
+				memMiss += 1; memInfo.Text = "Ошибок: " .. memMiss .. " / 6"
+				if memMiss >= 6 then triggerLoshpedScreen(); resetMem() return end
+				memLock = true
+				task.delay(0.45, function()
+					if memBtns[f] and b then
+						memBtns[f].Text = "?"; b.Text = "?"
+						memBtns[f].BackgroundColor3 = C.btn; b.BackgroundColor3 = C.btn
+					end
+					memLock = false
+				end)
+			end
+		end
+	end)
+end
+makeSmallBtn(vMem, "Рестарт", UDim2.fromOffset(74, 20), UDim2.new(1, -74, 0, 1), C.accent).Activated:Connect(resetMem)
+resetMem()
+addHubButton("Memory", "10. Память", 10)
+
+-- ---- 11. Монетка ----
+local vCoin = makeGameView("Coin")
+local coinInfo = Instance.new("TextLabel")
+coinInfo.Size = UDim2.new(1, 0, 0, 32)
+coinInfo.BackgroundTransparency = 1
+coinInfo.Text = "Угадай сторону монеты:"
+coinInfo.TextColor3 = WHITE
+coinInfo.Font = Enum.Font.GothamBold
+coinInfo.TextSize = 12
+coinInfo.ZIndex = 23
+coinInfo.Parent = vCoin
+for idx, nm in ipairs({ "Орёл", "Решка" }) do
+	makeSmallBtn(vCoin, nm, UDim2.fromOffset(130, 50), UDim2.fromOffset(30 + (idx - 1) * 150, 58), C.accent).Activated:Connect(function()
+		local res = math.random(1, 2)
+		if res == idx then
+			coinInfo.Text = "УГАДАЛ! (" .. nm .. ")"
+		else
+			coinInfo.Text = "МИМО!"
+			triggerLoshpedScreen()
+		end
+	end)
+end
+addHubButton("Coin", "11. Монетка", 11)
 
 refreshAimButton()
 selectTab("Visual")
@@ -1335,15 +1928,9 @@ playerGui.DescendantAdded:Connect(function(desc)
 end)
 
 -- ===================== ЦЕЛИ / МИРОВОЙ КЭШ =====================
-local npcList = {}
-local containerList = {}
-local lootList = {}
-local corpseList = {}
+local npcList, containerList, lootList, corpseList = {}, {}, {}, {}
 local trackedSet = setmetatable({}, { __mode = "k" })
-local pendingQueue = {}
-local activeBotSeen = {}
-local dwellTimers = {}
-local hiddenPermanent = {}
+local pendingQueue, activeBotSeen, dwellTimers, hiddenPermanent = {}, {}, {}, {}
 
 local function getAnchor(obj)
 	if not obj then return nil end
@@ -1401,7 +1988,6 @@ end
 local function getAimTarget()
 	local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 	if not myRoot then return nil end
-
 	local viewport = Camera.ViewportSize
 	local center = Vector2.new(viewport.X / 2, viewport.Y / 2)
 	local best, bestScore = nil, math.huge
@@ -1417,10 +2003,7 @@ local function getAimTarget()
 				local screenDist = (Vector2.new(sp.X, sp.Y) - center).Magnitude
 				if onScreen and screenDist <= aimOptions.FOV then
 					local score = settings.AimNearCrosshair and screenDist or (myRoot.Position - part.Position).Magnitude
-					if score < bestScore then
-						bestScore = score
-						best = part
-					end
+					if score < bestScore then bestScore = score; best = part end
 				end
 			end
 		end
@@ -1435,16 +2018,12 @@ local function getAimTarget()
 					local screenDist = (Vector2.new(sp.X, sp.Y) - center).Magnitude
 					if onScreen and screenDist <= aimOptions.FOV then
 						local score = settings.AimNearCrosshair and screenDist or (myRoot.Position - part.Position).Magnitude
-						if score < bestScore then
-							bestScore = score
-							best = part
-						end
+						if score < bestScore then bestScore = score; best = part end
 					end
 				end
 			end
 		end
 	end
-
 	return best
 end
 
@@ -1460,43 +2039,29 @@ local function getLockedPart()
 	local sp = Camera:WorldToViewportPoint(part.Position)
 	if sp.Z <= 0 then return nil end
 	local viewport = Camera.ViewportSize
-	local d = (Vector2.new(sp.X, sp.Y) - Vector2.new(viewport.X / 2, viewport.Y / 2)).Magnitude
-	if d > aimOptions.FOV * 1.6 then return nil end
+	if (Vector2.new(sp.X, sp.Y) - Vector2.new(viewport.X / 2, viewport.Y / 2)).Magnitude > aimOptions.FOV * 1.6 then
+		return nil
+	end
 	return part
 end
 
 -- ===================== NO H/V RECOIL =====================
 local lastCamLook = nil
 local function applyNoHVRecoil(safeDt)
-	if not settings.NoRecoil or not Camera then
-		lastCamLook = nil
-		return
-	end
+	if not settings.NoRecoil or not Camera then lastCamLook = nil return end
 	local cf = Camera.CFrame
 	local look = cf.LookVector
-	local active = isFiring or isAiming
-
-	if lastCamLook and active then
-		local right = cf.RightVector
-		local up = cf.UpVector
+	if lastCamLook and (isFiring or isAiming) then
 		local delta = look - lastCamLook
-		local vKick = delta:Dot(up)
-		local hKick = delta:Dot(right)
-
+		local vKick = delta:Dot(cf.UpVector)
+		local hKick = delta:Dot(cf.RightVector)
 		local strength = math.clamp(settings.RecoilStrength / 10, 0.15, 1)
-		local compV, compH = 0, 0
-		if vKick > 0.008 then
-			compV = -math.rad(vKick * 75 * strength) * math.clamp(safeDt * 60, 0.3, 1.8)
-		end
-		if math.abs(hKick) > 0.01 then
-			compH = math.rad(hKick * 65 * strength) * math.clamp(safeDt * 60, 0.3, 1.8)
-		end
+		local compV = vKick > 0.008 and -math.rad(vKick * 75 * strength) * math.clamp(safeDt * 60, 0.3, 1.8) or 0
+		local compH = math.abs(hKick) > 0.01 and math.rad(hKick * 65 * strength) * math.clamp(safeDt * 60, 0.3, 1.8) or 0
 		if compV ~= 0 or compH ~= 0 then
 			local pos = cf.Position
-			local rot = cf - pos
-			Camera.CFrame = CFrame.new(pos) * CFrame.Angles(compV, compH, 0) * rot
+			Camera.CFrame = CFrame.new(pos) * CFrame.Angles(compV, compH, 0) * (cf - pos)
 		end
-
 		local char = LocalPlayer.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
 		if hum and hum.CameraOffset.Magnitude > 0.02 then
@@ -1506,7 +2071,7 @@ local function applyNoHVRecoil(safeDt)
 	lastCamLook = Camera.CFrame.LookVector
 end
 
--- ===================== ESP + РАБОЧЕЕ СВЕЧЕНИЕ =====================
+-- ===================== ESP + СВЕЧЕНИЕ =====================
 local BONES = {
 	{ "Head", "UpperTorso" }, { "UpperTorso", "LowerTorso" },
 	{ "UpperTorso", "LeftUpperArm" }, { "LeftUpperArm", "LeftLowerArm" }, { "LeftLowerArm", "LeftHand" },
@@ -1517,18 +2082,15 @@ local BONES = {
 	{ "Torso", "Left Leg" }, { "Torso", "Right Leg" },
 }
 local MAX_LINES = 14
-
 local highlightsFolder = Instance.new("Folder")
 highlightsFolder.Name = "LocalHighlights"
 pcall(function() highlightsFolder.Parent = game:GetService("CoreGui") end)
 if not highlightsFolder.Parent then highlightsFolder.Parent = playerGui end
 
-local espCounter = 0
-local highlightBudget = 0
+local espCounter, highlightBudget = 0, 0
 
 local function getRainbowColor(offset)
-	local hue = ((os.clock() * 0.65) + (offset or 0)) % 1
-	return Color3.fromHSV(hue, 0.9, 1)
+	return Color3.fromHSV(((os.clock() * 0.65) + (offset or 0)) % 1, 0.9, 1)
 end
 
 local function isCharacterInvisible(char)
@@ -1538,9 +2100,7 @@ local function isCharacterInvisible(char)
 	for _, desc in ipairs(char:GetDescendants()) do
 		if desc:IsA("BasePart") and desc.Name ~= "HumanoidRootPart" then
 			total += 1
-			if desc.Transparency >= 0.85 or desc.LocalTransparencyModifier >= 0.85 then
-				invisible += 1
-			end
+			if desc.Transparency >= 0.85 or desc.LocalTransparencyModifier >= 0.85 then invisible += 1 end
 		elseif desc:IsA("Decal") or desc:IsA("Texture") then
 			if desc.Transparency >= 0.85 then invisible += 0.5 end
 		end
@@ -1574,10 +2134,7 @@ end
 local function drawLine(line, a, b, color, thickness)
 	local d = b - a
 	local len = d.Magnitude
-	if len <= 1 then
-		line.Visible = false
-		return
-	end
+	if len <= 1 then line.Visible = false return end
 	local mid = (a + b) * 0.5
 	line.BackgroundColor3 = color
 	line.Position = UDim2.fromOffset(mid.X, mid.Y)
@@ -1590,7 +2147,6 @@ local function createESPData(needHighlight)
 	espCounter += 1
 	local d = { lines = {}, idx = espCounter }
 	d.tracer = newLine()
-
 	d.label = Instance.new("TextLabel")
 	d.label.BackgroundTransparency = 1
 	d.label.TextStrokeTransparency = 0
@@ -1599,7 +2155,6 @@ local function createESPData(needHighlight)
 	d.label.Size = UDim2.fromOffset(120, 24)
 	d.label.Visible = false
 	d.label.Parent = overlay
-
 	d.box = Instance.new("Frame")
 	d.box.BackgroundTransparency = 1
 	d.box.BorderSizePixel = 0
@@ -1611,7 +2166,6 @@ local function createESPData(needHighlight)
 	d.boxFill.BorderSizePixel = 0
 	d.boxFill.Parent = d.box
 	d.box.Parent = overlay
-
 	d.modLabel = Instance.new("TextLabel")
 	d.modLabel.BackgroundTransparency = 1
 	d.modLabel.TextStrokeTransparency = 0
@@ -1621,7 +2175,6 @@ local function createESPData(needHighlight)
 	d.modLabel.Size = UDim2.fromOffset(70, 18)
 	d.modLabel.Visible = false
 	d.modLabel.Parent = overlay
-
 	if needHighlight then
 		local hl = Instance.new("Highlight")
 		hl.FillTransparency = 0.45
@@ -1636,10 +2189,7 @@ end
 
 local function hideData(d)
 	if not d then return end
-	d.tracer.Visible = false
-	d.label.Visible = false
-	d.box.Visible = false
-	d.modLabel.Visible = false
+	d.tracer.Visible = false; d.label.Visible = false; d.box.Visible = false; d.modLabel.Visible = false
 	if d.highlight then
 		if d.highlight.Enabled then d.highlight.Enabled = false end
 		if d.highlight.Adornee ~= nil then d.highlight.Adornee = nil end
@@ -1649,10 +2199,7 @@ end
 
 local function destroyData(d)
 	if not d then return end
-	d.tracer:Destroy()
-	d.label:Destroy()
-	d.box:Destroy()
-	d.modLabel:Destroy()
+	d.tracer:Destroy(); d.label:Destroy(); d.box:Destroy(); d.modLabel:Destroy()
 	if d.highlight then d.highlight:Destroy() end
 	for _, l in ipairs(d.lines) do l:Destroy() end
 end
@@ -1663,14 +2210,11 @@ local function updateSkeleton(char, d, color)
 		for _, l in ipairs(lines) do l.Visible = false end
 		return
 	end
-	while #lines < MAX_LINES do
-		lines[#lines + 1] = newLine()
-	end
+	while #lines < MAX_LINES do lines[#lines + 1] = newLine() end
 	local idx = 1
 	for _, pair in ipairs(BONES) do
 		if idx > #lines then break end
-		local a = char:FindFirstChild(pair[1])
-		local b = char:FindFirstChild(pair[2])
+		local a, b = char:FindFirstChild(pair[1]), char:FindFirstChild(pair[2])
 		if a and b and a:IsA("BasePart") and b:IsA("BasePart") then
 			local sa, onA = Camera:WorldToViewportPoint(a.Position)
 			local sb, onB = Camera:WorldToViewportPoint(b.Position)
@@ -1684,7 +2228,6 @@ local function updateSkeleton(char, d, color)
 end
 
 local SIGNS = { -1, 1 }
-
 local function getScreenBox(model)
 	local cf, size
 	if model:IsA("Model") then
@@ -1693,12 +2236,9 @@ local function getScreenBox(model)
 	elseif model:IsA("BasePart") then
 		cf, size = model.CFrame, model.Size
 	end
-	if not cf or not size then return nil end
-	if math.max(size.X, size.Y, size.Z) > MAX_BOX_WORLD_SIZE then return nil end
-
+	if not cf or not size or math.max(size.X, size.Y, size.Z) > MAX_BOX_WORLD_SIZE then return nil end
 	local hx, hy, hz = size.X / 2, size.Y / 2, size.Z / 2
-	local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
-	local any = false
+	local minX, minY, maxX, maxY, any = math.huge, math.huge, -math.huge, -math.huge, false
 	for _, sx in ipairs(SIGNS) do
 		for _, sy in ipairs(SIGNS) do
 			for _, sz in ipairs(SIGNS) do
@@ -1713,140 +2253,70 @@ local function getScreenBox(model)
 	end
 	if not any or maxX <= minX or maxY <= minY then return nil end
 	local vs = Camera.ViewportSize
-	if (maxX - minX) > vs.X * MAX_BOX_SCREEN_RATIO or (maxY - minY) > vs.Y * MAX_BOX_SCREEN_RATIO then
-		return nil
-	end
+	if (maxX - minX) > vs.X * MAX_BOX_SCREEN_RATIO or (maxY - minY) > vs.Y * MAX_BOX_SCREEN_RATIO then return nil end
 	return Vector2.new(minX, minY), Vector2.new(maxX, maxY)
 end
 
 local function updateEntity(d, char, color, displayName, isNPC, isWorldProp, hideWhenAimed, maxDist, showBox)
 	local root = getAnchor(char)
-	if not root or not char.Parent then
-		hideData(d)
-		return
-	end
-
-	local camPos = Camera.CFrame.Position
-	local dist = (camPos - root.Position).Magnitude
-	if dist < MIN_ESP_DIST or (maxDist and dist > maxDist) then
-		hideData(d)
-		return
-	end
-
+	if not root or not char.Parent then hideData(d) return end
+	local dist = (Camera.CFrame.Position - root.Position).Magnitude
+	if dist < MIN_ESP_DIST or (maxDist and dist > maxDist) then hideData(d) return end
 	local rp, onScreen = Camera:WorldToViewportPoint(root.Position)
 	local tl, br = nil, nil
-	if onScreen and (showBox or not isWorldProp) then
-		tl, br = getScreenBox(char)
-	end
-
+	if onScreen and (showBox or not isWorldProp) then tl, br = getScreenBox(char) end
 	if hideWhenAimed and onScreen then
 		local center = Vector2.new(Camera.ViewportSize.X * 0.5, Camera.ViewportSize.Y * 0.5)
 		local half = isWorldProp and 28 or 0
 		if tl and br then
-			if center.X >= tl.X - 6 and center.X <= br.X + 6 and center.Y >= tl.Y - 6 and center.Y <= br.Y + 6 then
-				hideData(d)
-				return
-			end
-		elseif math.abs(rp.X - center.X) <= half and math.abs(rp.Y - center.Y) <= half then
-			hideData(d)
-			return
-		end
+			if center.X >= tl.X - 6 and center.X <= br.X + 6 and center.Y >= tl.Y - 6 and center.Y <= br.Y + 6 then hideData(d) return end
+		elseif math.abs(rp.X - center.X) <= half and math.abs(rp.Y - center.Y) <= half then hideData(d) return end
 	end
-
 	local isInvis = false
 	if settings.AdminCheck and not isNPC and not isWorldProp then
 		local now = os.clock()
-		if now - (d.invisT or 0) > 0.5 then
-			d.invisT = now
-			d.invis = isCharacterInvisible(char)
-		end
+		if now - (d.invisT or 0) > 0.5 then d.invisT = now; d.invis = isCharacterInvisible(char) end
 		isInvis = d.invis == true
 	end
 	if isInvis then color = getRainbowColor(d.idx * 0.17) end
-
-	d.tracer.BackgroundColor3 = color
-	d.label.TextColor3 = color
-	d.boxStroke.Color = color
-	d.boxFill.BackgroundColor3 = color
-
-	if d.highlight then
-		syncHighlight(d.highlight, char, settings.Chams and not isWorldProp and char:IsA("Model"), color)
-	end
-	if not isWorldProp then
-		updateSkeleton(char, d, color)
-	end
-
+	d.tracer.BackgroundColor3 = color; d.label.TextColor3 = color
+	d.boxStroke.Color = color; d.boxFill.BackgroundColor3 = color
+	if d.highlight then syncHighlight(d.highlight, char, settings.Chams and not isWorldProp and char:IsA("Model"), color) end
+	if not isWorldProp then updateSkeleton(char, d, color) end
 	if settings.ESP and tl then
 		d.box.Position = UDim2.fromOffset(tl.X, tl.Y)
 		d.box.Size = UDim2.fromOffset(br.X - tl.X, br.Y - tl.Y)
 		d.box.Visible = true
-	else
-		d.box.Visible = false
-	end
-
+	else d.box.Visible = false end
 	if isInvis and onScreen then
 		d.modLabel.TextColor3 = getRainbowColor(d.idx * 0.25)
 		d.modLabel.Position = UDim2.fromOffset(tl and ((tl.X + br.X) * 0.5 - 35) or (rp.X - 35), tl and (tl.Y - 46) or (rp.Y - 56))
 		d.modLabel.Visible = true
-	else
-		d.modLabel.Visible = false
-	end
-
+	else d.modLabel.Visible = false end
 	if onScreen and (settings.Tracers or settings.Names or settings.Distance) then
 		if settings.Tracers and not isWorldProp then
-			local vs = Camera.ViewportSize
-			drawLine(d.tracer, Vector2.new(vs.X / 2, vs.Y), Vector2.new(rp.X, rp.Y), color, 1.5)
-		else
-			d.tracer.Visible = false
-		end
-
+			drawLine(d.tracer, Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y), Vector2.new(rp.X, rp.Y), color, 1.5)
+		else d.tracer.Visible = false end
 		if settings.Names or settings.Distance then
-			local text = ""
-			if settings.Names or isNPC or isWorldProp then text = displayName end
-			if settings.Distance then
-				text = (text ~= "" and text .. "\n" or "") .. "[" .. math.floor(dist) .. "m]"
-			end
-			local lx = tl and ((tl.X + br.X) * 0.5 - 60) or (rp.X - 60)
-			local ly = tl and (tl.Y - 26) or (rp.Y - 35)
+			local text = (settings.Names or isNPC or isWorldProp) and displayName or ""
+			if settings.Distance then text = (text ~= "" and text .. "\n" or "") .. "[" .. math.floor(dist) .. "m]" end
 			d.label.Text = text
-			d.label.Position = UDim2.fromOffset(lx, ly)
+			d.label.Position = UDim2.fromOffset(tl and ((tl.X + br.X) * 0.5 - 60) or (rp.X - 60), tl and (tl.Y - 26) or (rp.Y - 35))
 			d.label.Visible = true
-		else
-			d.label.Visible = false
-		end
-	else
-		d.tracer.Visible = false
-		d.label.Visible = false
-	end
+		else d.label.Visible = false end
+	else d.tracer.Visible = false; d.label.Visible = false end
 end
 
 -- ===================== ГЛАВНЫЙ ЦИКЛ =====================
-local playerESP = {}
-local npcESP = {}
-local containerESP = {}
-local lootESP = {}
-local corpseESP = {}
-local sigByObj = {}
-local visualsWereOn = false
-local lastLightApply = 0
-local lastWorldScan = 0
-local isQuitting = false
+local playerESP, npcESP, containerESP, lootESP, corpseESP, sigByObj = {}, {}, {}, {}, {}, {}
+local visualsWereOn, lastLightApply, lastWorldScan, isQuitting = false, 0, 0, false
 
-Players.PlayerRemoving:Connect(function(player)
-	destroyData(playerESP[player])
-	playerESP[player] = nil
-end)
-
+Players.PlayerRemoving:Connect(function(player) destroyData(playerESP[player]); playerESP[player] = nil end)
 workspace.DescendantRemoving:Connect(function(obj)
 	if isQuitting then return end
 	local sig = sigByObj[obj]
-	if sig then
-		hiddenPermanent[sig] = nil
-		dwellTimers[sig] = nil
-		sigByObj[obj] = nil
-	end
-	trackedSet[obj] = nil
-	activeBotSeen[obj] = nil
+	if sig then hiddenPermanent[sig] = nil; dwellTimers[sig] = nil; sigByObj[obj] = nil end
+	trackedSet[obj] = nil; activeBotSeen[obj] = nil
 	if npcESP[obj] then destroyData(npcESP[obj]); npcESP[obj] = nil end
 	if containerESP[obj] then destroyData(containerESP[obj]); containerESP[obj] = nil end
 	if lootESP[obj] then destroyData(lootESP[obj]); lootESP[obj] = nil end
@@ -1858,49 +2328,36 @@ local function enqueueCandidate(obj)
 	if not (obj:IsA("Model") or obj:IsA("BasePart")) then return end
 	if LocalPlayer.Character and (obj == LocalPlayer.Character or obj:IsDescendantOf(LocalPlayer.Character)) then return end
 	if Players:GetPlayerFromCharacter(obj) or hasKeyword(obj.Name, worldKeywords.Excluded) then return end
-	trackedSet[obj] = true
-	pendingQueue[#pendingQueue + 1] = obj
+	trackedSet[obj] = true; pendingQueue[#pendingQueue + 1] = obj
 end
-
 workspace.DescendantAdded:Connect(function(obj)
-	if not isQuitting and (obj:IsA("Model") or obj:IsA("BasePart")) then
-		enqueueCandidate(obj)
-	end
+	if not isQuitting and (obj:IsA("Model") or obj:IsA("BasePart")) then enqueueCandidate(obj) end
 end)
 
 local function processPendingQueue(budget)
 	local processed = 0
 	while #pendingQueue > 0 and processed < budget do
-		local obj = table.remove(pendingQueue)
-		processed += 1
+		local obj = table.remove(pendingQueue); processed += 1
 		if obj and obj.Parent then
 			local anchor = getAnchor(obj)
 			if anchor then
-				local sig = makeSignature(obj, anchor)
-				sigByObj[obj] = sig
+				sigByObj[obj] = makeSignature(obj, anchor)
 				local hp = obj:IsA("Model") and select(1, getHealth(obj)) or nil
-
 				if obj:IsA("Model") and (hp ~= nil and hp <= 0 or hasKeyword(obj.Name, worldKeywords.Corpse)) then
 					if not isIgnoredCorpseBody(obj.Name) and #corpseList < MAX_WORLD_ENTITIES then
 						corpseList[#corpseList + 1] = obj
 						if not corpseESP[obj] then corpseESP[obj] = createESPData(false) end
 					end
 				elseif hasKeyword(obj.Name, worldKeywords.Container) and #containerList < MAX_WORLD_ENTITIES then
-					knownBoxTypes[obj.Name] = true
-					containerList[#containerList + 1] = obj
+					knownBoxTypes[obj.Name] = true; containerList[#containerList + 1] = obj
 					if not containerESP[obj] then containerESP[obj] = createESPData(false) end
 				elseif hasKeyword(obj.Name, worldKeywords.Loot) and #lootList < MAX_WORLD_ENTITIES then
-					knownLootTypes[obj.Name] = true
-					lootList[#lootList + 1] = obj
+					knownLootTypes[obj.Name] = true; lootList[#lootList + 1] = obj
 					if not lootESP[obj] then lootESP[obj] = createESPData(false) end
 				elseif isValidNPC(obj) and #npcList < MAX_WORLD_ENTITIES then
-					knownBotTypes[obj.Name] = true
-					npcList[#npcList + 1] = obj
+					knownBotTypes[obj.Name] = true; npcList[#npcList + 1] = obj
 					if not npcESP[obj] then npcESP[obj] = createESPData(true) end
-					if not activeBotSeen[obj] then
-						activeBotSeen[obj] = true
-						showBotSpawnToast(obj.Name)
-					end
+					if not activeBotSeen[obj] then activeBotSeen[obj] = true; showBotSpawnToast(obj.Name) end
 				end
 			end
 		end
@@ -1912,65 +2369,42 @@ local function pruneList(list, map, validator)
 	for i = 1, #list do
 		local obj = list[i]
 		if obj and obj.Parent and (not validator or validator(obj)) then
-			list[write] = obj
-			write += 1
-		elseif map[obj] then
-			destroyData(map[obj])
-			map[obj] = nil
-		end
+			list[write] = obj; write += 1
+		elseif map[obj] then destroyData(map[obj]); map[obj] = nil end
 	end
 	for i = write, #list do list[i] = nil end
 end
 
 local function hideAllESP()
-	for _, d in pairs(playerESP) do hideData(d) end
-	for _, d in pairs(npcESP) do hideData(d) end
-	for _, d in pairs(containerESP) do hideData(d) end
-	for _, d in pairs(lootESP) do hideData(d) end
-	for _, d in pairs(corpseESP) do hideData(d) end
+	for _, map in ipairs({ playerESP, npcESP, containerESP, lootESP, corpseESP }) do
+		for _, d in pairs(map) do hideData(d) end
+	end
 end
 
-for _, obj in ipairs(NPC_CONTAINER:GetChildren()) do
-	enqueueCandidate(obj)
-end
+for _, obj in ipairs(NPC_CONTAINER:GetChildren()) do enqueueCandidate(obj) end
 processPendingQueue(60)
 
+local function killSnake()
+	snakeGameOver = true; snakePaused = true; snakeStartBtn.Text = "Старт"
+	renderSnake(); triggerLoshpedScreen()
+end
+
 local function stepSnake(safeDt)
-	if isQuitting or not frame.Visible or not snakeTab.Visible or snakePaused or snakeGameOver then return end
+	if isQuitting or not frame.Visible or not gamesTab.Visible or activeGameName ~= "Snake" or snakePaused or snakeGameOver then return end
 	snakeAcc += safeDt
 	if snakeAcc < 0.16 then return end
 	snakeAcc = 0
-
 	snakeDir = snakeNextDir
 	local head = snakeBody[1]
 	local nx, ny = head.X + snakeDir.X, head.Y + snakeDir.Y
-	if nx < 1 or nx > SNAKE_COLS or ny < 1 or ny > SNAKE_ROWS then
-		snakeGameOver = true
-		snakePaused = true
-		snakeStartBtn.Text = "Старт"
-		renderSnake()
-		return
-	end
-
+	if nx < 1 or nx > SNAKE_COLS or ny < 1 or ny > SNAKE_ROWS then killSnake() return end
 	local nextHead = Vector2.new(nx, ny)
-	for i = 1, #snakeBody do
-		if snakeBody[i] == nextHead then
-			snakeGameOver = true
-			snakePaused = true
-			snakeStartBtn.Text = "Старт"
-			renderSnake()
-			return
-		end
-	end
-
+	for i = 1, #snakeBody do if snakeBody[i] == nextHead then killSnake() return end end
 	table.insert(snakeBody, 1, nextHead)
 	if nextHead == snakeFood then
-		snakeScore += 1
-		if snakeScore > snakeBest then snakeBest = snakeScore end
+		snakeScore += 1; if snakeScore > snakeBest then snakeBest = snakeScore end
 		spawnSnakeFood()
-	else
-		table.remove(snakeBody)
-	end
+	else table.remove(snakeBody) end
 	renderSnake()
 end
 
@@ -1978,20 +2412,14 @@ local function onStep(dt)
 	if isQuitting or not Camera then return end
 	local safeDt = math.clamp(dt or 1 / 60, 0, 0.1)
 	local spikeFrame = (dt or 0) > 0.12
-
 	stepSnake(safeDt)
-
 	local nowL = os.clock()
 	if nowL - lastLightApply > 0.6 then
 		lastLightApply = nowL
 		if settings.NoFog then applyNoFog(true) end
 		if settings.FullBright then enforceFullBrightIfNeeded() end
 	end
-
-	if not spikeFrame and #pendingQueue > 0 then
-		processPendingQueue(12)
-	end
-
+	if not spikeFrame and #pendingQueue > 0 then processPendingQueue(12) end
 	if nowL - lastWorldScan >= NPC_SCAN_INTERVAL then
 		lastWorldScan = nowL
 		pruneList(npcList, npcESP, isValidNPC)
@@ -1999,7 +2427,6 @@ local function onStep(dt)
 		pruneList(lootList, lootESP)
 		pruneList(corpseList, corpseESP, function(o) return not isIgnoredCorpseBody(o.Name) end)
 	end
-
 	local myPos = Camera.CFrame.Position
 	if not spikeFrame then
 		for _, cnt in ipairs(containerList) do
@@ -2009,91 +2436,55 @@ local function onStep(dt)
 					local anchor = getAnchor(cnt)
 					if anchor and (myPos - anchor.Position).Magnitude <= BOX_DWELL_RADIUS then
 						dwellTimers[sig] = (dwellTimers[sig] or 0) + safeDt
-						if dwellTimers[sig] >= DWELL_HIDE_SECONDS then
-							hiddenPermanent[sig] = true
-						end
+						if dwellTimers[sig] >= DWELL_HIDE_SECONDS then hiddenPermanent[sig] = true end
 					end
 				end
 			end
 		end
 	end
-
 	if settings.DrawFOV then
-		fovCircle.Size = UDim2.fromOffset(aimOptions.FOV * 2, aimOptions.FOV * 2)
-		fovCircle.Visible = true
-	else
-		fovCircle.Visible = false
-	end
-
+		fovCircle.Size = UDim2.fromOffset(aimOptions.FOV * 2, aimOptions.FOV * 2); fovCircle.Visible = true
+	else fovCircle.Visible = false end
 	if settings.AimBot and isAiming then
 		local target = settings.AimLock and getLockedPart() or nil
 		if not target then
-			target = getAimTarget()
-			lockedChar = (settings.AimLock and target) and target.Parent or nil
+			target = getAimTarget(); lockedChar = (settings.AimLock and target) and target.Parent or nil
 		end
 		if target then
-			local goal = CFrame.new(Camera.CFrame.Position, target.Position)
 			local alpha = math.clamp(1 / math.max(1, aimOptions.Smoothness), 0.05, 1)
-			if settings.AimFPSSmooth then
-				alpha = 1 - (1 - alpha) ^ (safeDt * 60)
-			end
-			Camera.CFrame = Camera.CFrame:Lerp(goal, alpha)
+			if settings.AimFPSSmooth then alpha = 1 - (1 - alpha) ^ (safeDt * 60) end
+			Camera.CFrame = Camera.CFrame:Lerp(CFrame.new(Camera.CFrame.Position, target.Position), alpha)
 		end
-	else
-		lockedChar = nil
-	end
-
+	else lockedChar = nil end
 	applyNoHVRecoil(safeDt)
-
 	local visualsOn = settings.ESP or settings.Chams or settings.AdminCheck or settings.Skeleton
 		or settings.Tracers or settings.Names or settings.Distance
 		or settings.MobESP or settings.ContainerESP or settings.LootESP or settings.CorpseESP
-
 	if not visualsOn then
-		if visualsWereOn then
-			hideAllESP()
-			visualsWereOn = false
-		end
+		if visualsWereOn then hideAllESP(); visualsWereOn = false end
 		return
 	end
-	visualsWereOn = true
-	highlightBudget = 0
-
+	visualsWereOn = true; highlightBudget = 0
 	local color = getESPColor()
-
 	for _, player in ipairs(Players:GetPlayers()) do
 		if player ~= LocalPlayer then
 			local d = playerESP[player]
-			if not d then
-				d = createESPData(true)
-				playerESP[player] = d
-			end
+			if not d then d = createESPData(true); playerESP[player] = d end
 			local char = not isSameTeam(player) and player.Character or nil
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			if char and hum and hum.Health > 0 then
-				updateEntity(d, char, color, player.Name, false, false, false, nil, true)
-			else
-				hideData(d)
-			end
+			if char and hum and hum.Health > 0 then updateEntity(d, char, color, player.Name, false, false, false, nil, true)
+			else hideData(d) end
 		end
 	end
-
 	if settings.MobESP then
 		local npcColor = Color3.fromRGB(255, 165, 45)
 		for _, npc in ipairs(npcList) do
 			local d = npcESP[npc]
-			if d then
-				if npc.Parent and isFilterEnabled(botShowFilter, npc.Name) and isValidNPC(npc) then
-					updateEntity(d, npc, npcColor, "[BOT] " .. npc.Name, true, false, false, MAX_BOT_DIST, true)
-				else
-					hideData(d)
-				end
-			end
+			if d and npc.Parent and isFilterEnabled(botShowFilter, npc.Name) and isValidNPC(npc) then
+				updateEntity(d, npc, npcColor, "[BOT] " .. npc.Name, true, false, false, MAX_BOT_DIST, true)
+			elseif d then hideData(d) end
 		end
-	else
-		for _, d in pairs(npcESP) do hideData(d) end
-	end
-
+	else for _, d in pairs(npcESP) do hideData(d) end end
 	if settings.ContainerESP then
 		local boxColor = Color3.fromRGB(45, 230, 255)
 		for _, cnt in ipairs(containerList) do
@@ -2101,28 +2492,18 @@ local function onStep(dt)
 			local sig = sigByObj[cnt] or tostring(cnt)
 			if d and cnt.Parent and not hiddenPermanent[sig] and isFilterEnabled(boxShowFilter, cnt.Name) then
 				updateEntity(d, cnt, boxColor, "[BOX] " .. cnt.Name, false, true, true, MAX_WORLD_DIST, true)
-			else
-				hideData(d)
-			end
+			elseif d then hideData(d) end
 		end
-	else
-		for _, d in pairs(containerESP) do hideData(d) end
-	end
-
+	else for _, d in pairs(containerESP) do hideData(d) end end
 	if settings.LootESP then
 		local lootColor = Color3.fromRGB(95, 255, 115)
 		for _, item in ipairs(lootList) do
 			local d = lootESP[item]
 			if d and item.Parent and isFilterEnabled(lootShowFilter, item.Name) then
 				updateEntity(d, item, lootColor, "[LOOT] " .. item.Name, false, true, false, MAX_WORLD_DIST, false)
-			else
-				hideData(d)
-			end
+			elseif d then hideData(d) end
 		end
-	else
-		for _, d in pairs(lootESP) do hideData(d) end
-	end
-
+	else for _, d in pairs(lootESP) do hideData(d) end end
 	if settings.CorpseESP then
 		local corpseColor = Color3.fromRGB(130, 105, 255)
 		for _, cp in ipairs(corpseList) do
@@ -2133,44 +2514,28 @@ local function onStep(dt)
 				if anchor and (myPos - anchor.Position).Magnitude <= CORPSE_DWELL_RADIUS then
 					dwellTimers[sig] = (dwellTimers[sig] or 0) + safeDt
 					if dwellTimers[sig] >= DWELL_HIDE_SECONDS then
-						hiddenPermanent[sig] = true
-						hideData(d)
-						continue
+						hiddenPermanent[sig] = true; hideData(d); continue
 					end
 				end
 				updateEntity(d, cp, corpseColor, "[CORPSE] " .. cp.Name, false, true, false, MAX_WORLD_DIST, false)
-			else
-				hideData(d)
-			end
+			elseif d then hideData(d) end
 		end
-	else
-		for _, d in pairs(corpseESP) do hideData(d) end
-	end
+	else for _, d in pairs(corpseESP) do hideData(d) end end
 end
 
-local stepConn = RunService.RenderStepped:Connect(function(dt)
-	if aimMethod == 1 then onStep(dt) end
-end)
-RunService:BindToRenderStep("MobileHvHMenu", Enum.RenderPriority.Camera.Value + 1, function(dt)
-	if aimMethod == 2 then onStep(dt) end
-end)
+local stepConn = RunService.RenderStepped:Connect(function(dt) if aimMethod == 1 then onStep(dt) end end)
+RunService:BindToRenderStep("MobileHvHMenu", Enum.RenderPriority.Camera.Value + 1, function(dt) if aimMethod == 2 then onStep(dt) end end)
 
 quitBtn.Activated:Connect(function()
 	if isQuitting then return end
-	isQuitting = true
-	snakePaused = true
-	setAiming(false)
-	isFiring = false
-	applyNoFog(false)
-	applyFullBright(false)
+	isQuitting = true; loshpedToken += 1; loshpedScreen.Visible = false
+	snakePaused = true; setAiming(false); isFiring = false
+	applyNoFog(false); applyFullBright(false)
 	pcall(function() RunService:UnbindFromRenderStep("MobileHvHMenu") end)
 	if stepConn then stepConn:Disconnect() end
 	if boombox then boombox:Stop(); boombox:Destroy() end
 	for _, map in ipairs({ playerESP, npcESP, containerESP, lootESP, corpseESP }) do
-		for k, d in pairs(map) do
-			destroyData(d)
-			map[k] = nil
-		end
+		for k, d in pairs(map) do destroyData(d); map[k] = nil end
 	end
 	if highlightsFolder then highlightsFolder:Destroy() end
 	if screenGui then screenGui:Destroy() end
