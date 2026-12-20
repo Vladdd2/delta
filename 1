@@ -7,6 +7,7 @@
 	  • кнопка AIM — удерживаешь = целишься (или режим «переключатель»)
 	  • кнопка «Вернуть кнопку AIM на место» во вкладке «Аим»
 	  • пока меню открыто, кнопку AIM можно таскать пальцем (режим редактирования)
+	  • вкладка «Змейка» — мини-игра прямо в меню
 ]]
 
 local Players = game:GetService("Players")
@@ -99,10 +100,10 @@ local paletteColors = {
 }
 
 local worldKeywords = {
-	Excluded = { "ghost", "barrel", "hitbox", "wasteland pants", "wasteland_pants", "wastelandpants" },
+	Excluded = { "ghost", "barrel", "hitbox", "wasteland pants", "wasteland_pants", "wastelandpants", "nails", "nail", "гвозд" },
 	Bot = { "ocupant", "occupant", "soldier", "sniper", "bandit", "wasteland", "guard", "raider", "bot", "ai", "boss" },
 	Container = { "crate", "chest", "box", "container", "safe", "locker", "bag", "stash", "case", "ящик", "сейф" },
-	Loot = { "ai-2", "ai2", "medkit", "bandage", "mag", "magazine", "ammo", "pill", "morphine", "key", "battery", "scrap" },
+	Loot = { "ai-2", "ai2", "medkit", "bandage", "mag", "magazine", "ammo", "pill", "morphine", "key", "battery", "scrap", "nails", "nail", "гвозд" },
 	Corpse = { "corpse", "dead", "ragdoll", "remains", "труп" },
 }
 
@@ -539,7 +540,7 @@ aimBtn.Parent = screenGui
 local frame = Instance.new("Frame")
 frame.AnchorPoint = Vector2.new(0.5, 0.5)
 frame.Position = UDim2.fromScale(0.5, 0.5)
-frame.Size = UDim2.fromOffset(340, 270)
+frame.Size = UDim2.fromOffset(360, 278)
 frame.BackgroundColor3 = C.bg
 frame.BorderSizePixel = 0
 frame.Active = true
@@ -593,63 +594,72 @@ tabBar.Parent = frame
 
 local tabLayout = Instance.new("UIListLayout")
 tabLayout.FillDirection = Enum.FillDirection.Horizontal
-tabLayout.Padding = UDim.new(0, 4)
+tabLayout.Padding = UDim.new(0, 3)
 tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
 tabLayout.Parent = tabBar
 
 local tabs, tabButtons = {}, {}
+local snakePaused = true
 
 local function selectTab(name)
 	for n, content in pairs(tabs) do
 		content.Visible = (n == name)
-		content.ScrollingEnabled = true
+		if content:IsA("ScrollingFrame") then
+			content.ScrollingEnabled = true
+		end
 	end
 	for n, b in pairs(tabButtons) do
 		local on = (n == name)
 		b.BackgroundColor3 = on and C.accent or C.btn
 		b.TextColor3 = on and WHITE or C.dim
 	end
+	if name ~= "Snake" then
+		snakePaused = true
+	end
 end
 
-local function createTab(name, text, order)
+local function createTab(name, text, order, isGame)
 	local b = Instance.new("TextButton")
-	b.Size = UDim2.new(0.2, -4, 1, 0)
+	b.Size = UDim2.new(1 / 6, -3, 1, 0)
 	b.LayoutOrder = order
 	b.Text = text
 	b.Font = Enum.Font.GothamBold
-	b.TextSize = 11
+	b.TextSize = 10
 	b.BorderSizePixel = 0
 	b.BackgroundColor3 = C.btn
 	b.TextColor3 = C.dim
 	addCorner(b, 7)
 	b.Parent = tabBar
 
-	local content = Instance.new("ScrollingFrame")
+	local content = Instance.new(isGame and "Frame" or "ScrollingFrame")
 	content.Size = UDim2.new(1, -16, 1, -76)
 	content.Position = UDim2.new(0, 8, 0, 72)
 	content.BackgroundTransparency = 1
 	content.BorderSizePixel = 0
-	content.ScrollBarThickness = 5
-	content.ScrollBarImageColor3 = Color3.fromRGB(95, 110, 145)
-	content.ScrollingDirection = Enum.ScrollingDirection.Y
-	content.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	content.CanvasSize = UDim2.new()
-	content.ElasticBehavior = Enum.ElasticBehavior.Always
-	content.Active = true
-	content.ScrollingEnabled = true
 	content.Visible = false
 	content.ZIndex = 21
 	content.Parent = frame
 
-	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 5)
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Parent = content
+	if not isGame then
+		content.ScrollBarThickness = 5
+		content.ScrollBarImageColor3 = Color3.fromRGB(95, 110, 145)
+		content.ScrollingDirection = Enum.ScrollingDirection.Y
+		content.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		content.CanvasSize = UDim2.new()
+		content.ElasticBehavior = Enum.ElasticBehavior.Always
+		content.Active = true
+		content.ScrollingEnabled = true
 
-	local pad = Instance.new("UIPadding")
-	pad.PaddingRight = UDim.new(0, 8)
-	pad.PaddingBottom = UDim.new(0, 18)
-	pad.Parent = content
+		local layout = Instance.new("UIListLayout")
+		layout.Padding = UDim.new(0, 5)
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		layout.Parent = content
+
+		local pad = Instance.new("UIPadding")
+		pad.PaddingRight = UDim.new(0, 8)
+		pad.PaddingBottom = UDim.new(0, 18)
+		pad.Parent = content
+	end
 
 	tabs[name] = content
 	tabButtons[name] = b
@@ -657,11 +667,12 @@ local function createTab(name, text, order)
 	return content
 end
 
-local visualTab = createTab("Visual", "Визуал", 1)
-local aimTab = createTab("Aim", "Аим", 2)
-local worldTab = createTab("World", "Мир", 3)
-local musicTab = createTab("Music", "Музыка", 4)
-local menuTab = createTab("Menu", "Меню", 5)
+local visualTab = createTab("Visual", "Визуал", 1, false)
+local aimTab = createTab("Aim", "Аим", 2, false)
+local worldTab = createTab("World", "Мир", 3, false)
+local musicTab = createTab("Music", "Музыка", 4, false)
+local menuTab = createTab("Menu", "Меню", 5, false)
+local snakeTab = createTab("Snake", "Змейка", 6, true)
 
 local grids = {}
 local function getGrid(tab)
@@ -878,17 +889,28 @@ UserInputService.TouchEnded:Connect(releaseFire)
 makeDraggable(aimBtn, aimBtn, isEditingAim)
 makeDraggable(menuBtn, menuBtn, nil, function()
 	frame.Visible = not frame.Visible
-	if not frame.Visible then filterPopup.Visible = false end
+	if not frame.Visible then
+		filterPopup.Visible = false
+		snakePaused = true
+	end
 end)
 makeDraggable(header, frame, nil, nil, uiScale)
 
-closeBtn.Activated:Connect(function() frame.Visible = false; filterPopup.Visible = false end)
+closeBtn.Activated:Connect(function()
+	frame.Visible = false
+	filterPopup.Visible = false
+	snakePaused = true
+end)
 
 frame:GetPropertyChangedSignal("Visible"):Connect(function()
 	if frame.Visible then
 		setAiming(false)
 		isFiring = false
-		for _, content in pairs(tabs) do content.ScrollingEnabled = true end
+		for _, content in pairs(tabs) do
+			if content:IsA("ScrollingFrame") then content.ScrollingEnabled = true end
+		end
+	else
+		snakePaused = true
 	end
 	refreshAimButton()
 end)
@@ -1070,6 +1092,195 @@ end)
 
 local quitBtn = gridButton(menuTab, "Quit", Color3.fromRGB(168, 48, 56))
 
+-- ===================== ВКЛАДКА ЗМЕЙКА =====================
+local SNAKE_COLS, SNAKE_ROWS = 18, 12
+local snakeTopBar = Instance.new("Frame")
+snakeTopBar.Size = UDim2.new(1, 0, 0, 26)
+snakeTopBar.BackgroundColor3 = C.bar
+snakeTopBar.BorderSizePixel = 0
+snakeTopBar.ZIndex = 22
+addCorner(snakeTopBar, 7)
+snakeTopBar.Parent = snakeTab
+
+local snakeScoreLbl = Instance.new("TextLabel")
+snakeScoreLbl.Size = UDim2.new(0.55, -8, 1, 0)
+snakeScoreLbl.Position = UDim2.fromOffset(8, 0)
+snakeScoreLbl.BackgroundTransparency = 1
+snakeScoreLbl.Text = "Счёт: 0  |  Рекорд: 0"
+snakeScoreLbl.TextColor3 = WHITE
+snakeScoreLbl.Font = Enum.Font.GothamBold
+snakeScoreLbl.TextSize = 11
+snakeScoreLbl.TextXAlignment = Enum.TextXAlignment.Left
+snakeScoreLbl.ZIndex = 23
+snakeScoreLbl.Parent = snakeTopBar
+
+local snakeStartBtn = Instance.new("TextButton")
+snakeStartBtn.Size = UDim2.new(0, 74, 0, 20)
+snakeStartBtn.Position = UDim2.new(1, -156, 0, 3)
+snakeStartBtn.Text = "Старт"
+snakeStartBtn.TextColor3 = WHITE
+snakeStartBtn.Font = Enum.Font.GothamBold
+snakeStartBtn.TextSize = 10
+snakeStartBtn.BackgroundColor3 = C.on
+snakeStartBtn.BorderSizePixel = 0
+snakeStartBtn.ZIndex = 23
+addCorner(snakeStartBtn, 6)
+snakeStartBtn.Parent = snakeTopBar
+
+local snakeRestartBtn = Instance.new("TextButton")
+snakeRestartBtn.Size = UDim2.new(0, 74, 0, 20)
+snakeRestartBtn.Position = UDim2.new(1, -78, 0, 3)
+snakeRestartBtn.Text = "Рестарт"
+snakeRestartBtn.TextColor3 = WHITE
+snakeRestartBtn.Font = Enum.Font.GothamBold
+snakeRestartBtn.TextSize = 10
+snakeRestartBtn.BackgroundColor3 = C.accent
+snakeRestartBtn.BorderSizePixel = 0
+snakeRestartBtn.ZIndex = 23
+addCorner(snakeRestartBtn, 6)
+snakeRestartBtn.Parent = snakeTopBar
+
+local snakeBoard = Instance.new("Frame")
+snakeBoard.Size = UDim2.new(1, -94, 1, -32)
+snakeBoard.Position = UDim2.fromOffset(0, 32)
+snakeBoard.BackgroundColor3 = Color3.fromRGB(15, 17, 23)
+snakeBoard.BorderSizePixel = 0
+snakeBoard.ClipsDescendants = true
+snakeBoard.ZIndex = 22
+addCorner(snakeBoard, 8)
+addStroke(snakeBoard, C.line, 1)
+snakeBoard.Parent = snakeTab
+
+local snakePad = Instance.new("Frame")
+snakePad.Size = UDim2.new(0, 88, 1, -32)
+snakePad.Position = UDim2.new(1, -88, 0, 32)
+snakePad.BackgroundTransparency = 1
+snakePad.ZIndex = 22
+snakePad.Parent = snakeTab
+
+local function makeDirBtn(txt, pos, dir)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.fromOffset(28, 28)
+	b.Position = pos
+	b.Text = txt
+	b.TextColor3 = WHITE
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 13
+	b.BackgroundColor3 = C.btn
+	b.BorderSizePixel = 0
+	b.ZIndex = 24
+	addCorner(b, 6)
+	b.Parent = snakePad
+	b.Activated:Connect(function()
+		if snakePaused then return end
+		-- задаётся ниже
+		b:SetAttribute("DirX", dir.X)
+		b:SetAttribute("DirY", dir.Y)
+	end)
+	return b
+end
+
+local snakeDir = Vector2.new(1, 0)
+local snakeNextDir = Vector2.new(1, 0)
+local snakeBody = {}
+local snakeFood = Vector2.new(10, 6)
+local snakeScore = 0
+local snakeBest = 0
+local snakeGameOver = false
+local snakeAcc = 0
+local snakeCells = {}
+
+local function setSnakeDir(nx, ny)
+	if snakeGameOver then return end
+	if nx == -snakeDir.X and ny == -snakeDir.Y then return end
+	snakeNextDir = Vector2.new(nx, ny)
+end
+
+local upBtn = makeDirBtn("▲", UDim2.fromOffset(30, 12), Vector2.new(0, -1))
+local downBtn = makeDirBtn("▼", UDim2.fromOffset(30, 74), Vector2.new(0, 1))
+local leftBtn = makeDirBtn("◀", UDim2.fromOffset(0, 43), Vector2.new(-1, 0))
+local rightBtn = makeDirBtn("▶", UDim2.fromOffset(60, 43), Vector2.new(1, 0))
+upBtn.Activated:Connect(function() setSnakeDir(0, -1) end)
+downBtn.Activated:Connect(function() setSnakeDir(0, 1) end)
+leftBtn.Activated:Connect(function() setSnakeDir(-1, 0) end)
+rightBtn.Activated:Connect(function() setSnakeDir(1, 0) end)
+
+local function spawnSnakeFood()
+	for _ = 1, 100 do
+		local fx = math.random(1, SNAKE_COLS)
+		local fy = math.random(1, SNAKE_ROWS)
+		local busy = false
+		for _, seg in ipairs(snakeBody) do
+			if seg.X == fx and seg.Y == fy then busy = true break end
+		end
+		if not busy then
+			snakeFood = Vector2.new(fx, fy)
+			return
+		end
+	end
+end
+
+local function renderSnake()
+	for _, cell in ipairs(snakeCells) do cell:Destroy() end
+	table.clear(snakeCells)
+
+	local bw = math.max(1, snakeBoard.AbsoluteSize.X)
+	local bh = math.max(1, snakeBoard.AbsoluteSize.Y)
+	local cw = bw / SNAKE_COLS
+	local ch = bh / SNAKE_ROWS
+
+	local foodFrame = Instance.new("Frame")
+	foodFrame.Size = UDim2.fromOffset(math.max(4, cw - 2), math.max(4, ch - 2))
+	foodFrame.Position = UDim2.fromOffset((snakeFood.X - 1) * cw + 1, (snakeFood.Y - 1) * ch + 1)
+	foodFrame.BackgroundColor3 = Color3.fromRGB(255, 75, 85)
+	foodFrame.BorderSizePixel = 0
+	foodFrame.ZIndex = 23
+	addCorner(foodFrame, 4)
+	foodFrame.Parent = snakeBoard
+	snakeCells[#snakeCells + 1] = foodFrame
+
+	for i, seg in ipairs(snakeBody) do
+		local f = Instance.new("Frame")
+		f.Size = UDim2.fromOffset(math.max(4, cw - 2), math.max(4, ch - 2))
+		f.Position = UDim2.fromOffset((seg.X - 1) * cw + 1, (seg.Y - 1) * ch + 1)
+		f.BackgroundColor3 = (i == 1) and Color3.fromRGB(115, 255, 145) or Color3.fromRGB(36, 185, 105)
+		f.BorderSizePixel = 0
+		f.ZIndex = 24
+		addCorner(f, 4)
+		f.Parent = snakeBoard
+		snakeCells[#snakeCells + 1] = f
+	end
+
+	snakeScoreLbl.Text = string.format("Счёт: %d  |  Рекорд: %d%s", snakeScore, snakeBest, snakeGameOver and "  [GG]" or "")
+end
+
+local function resetSnake(startNow)
+	snakeBody = { Vector2.new(6, 6), Vector2.new(5, 6), Vector2.new(4, 6) }
+	snakeDir = Vector2.new(1, 0)
+	snakeNextDir = Vector2.new(1, 0)
+	snakeScore = 0
+	snakeGameOver = false
+	snakeAcc = 0
+	snakePaused = not startNow
+	snakeStartBtn.Text = snakePaused and "Старт" or "Пауза"
+	spawnSnakeFood()
+	renderSnake()
+end
+
+snakeStartBtn.Activated:Connect(function()
+	if snakeGameOver then
+		resetSnake(true)
+		return
+	end
+	snakePaused = not snakePaused
+	snakeStartBtn.Text = snakePaused and "Старт" or "Пауза"
+end)
+snakeRestartBtn.Activated:Connect(function()
+	resetSnake(true)
+end)
+
+resetSnake(false)
+
 refreshAimButton()
 selectTab("Visual")
 
@@ -1157,14 +1368,27 @@ local function makeSignature(obj, anchor)
 	return string.format("%s_%d_%d_%d", obj.Name, math.floor(p.X / 4), math.floor(p.Y / 4), math.floor(p.Z / 4))
 end
 
+local function isLootOrPropName(name)
+	return hasKeyword(name, worldKeywords.Excluded)
+		or hasKeyword(name, worldKeywords.Loot)
+		or hasKeyword(name, worldKeywords.Container)
+		or hasKeyword(name, worldKeywords.Corpse)
+end
+
 local function isValidNPC(model)
 	if not model or not model:IsA("Model") then return false end
 	if model == LocalPlayer.Character or Players:GetPlayerFromCharacter(model) then return false end
-	if hasKeyword(model.Name, worldKeywords.Excluded) then return false end
+	if isLootOrPropName(model.Name) then return false end
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	if hum then
+		if hum.Health <= 0 then return false end
+		local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+		return root ~= nil
+	end
 	local hp = select(1, getHealth(model))
 	if hp ~= nil and hp <= 0 then return false end
 	local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
-	return root ~= nil and (hp ~= nil or hasKeyword(model.Name, worldKeywords.Bot))
+	return root ~= nil and hp ~= nil and hasKeyword(model.Name, worldKeywords.Bot)
 end
 
 local function getTargetPart(character)
@@ -1711,10 +1935,51 @@ for _, obj in ipairs(NPC_CONTAINER:GetChildren()) do
 end
 processPendingQueue(60)
 
+local function stepSnake(safeDt)
+	if isQuitting or not frame.Visible or not snakeTab.Visible or snakePaused or snakeGameOver then return end
+	snakeAcc += safeDt
+	if snakeAcc < 0.16 then return end
+	snakeAcc = 0
+
+	snakeDir = snakeNextDir
+	local head = snakeBody[1]
+	local nx, ny = head.X + snakeDir.X, head.Y + snakeDir.Y
+	if nx < 1 or nx > SNAKE_COLS or ny < 1 or ny > SNAKE_ROWS then
+		snakeGameOver = true
+		snakePaused = true
+		snakeStartBtn.Text = "Старт"
+		renderSnake()
+		return
+	end
+
+	local nextHead = Vector2.new(nx, ny)
+	for i = 1, #snakeBody do
+		if snakeBody[i] == nextHead then
+			snakeGameOver = true
+			snakePaused = true
+			snakeStartBtn.Text = "Старт"
+			renderSnake()
+			return
+		end
+	end
+
+	table.insert(snakeBody, 1, nextHead)
+	if nextHead == snakeFood then
+		snakeScore += 1
+		if snakeScore > snakeBest then snakeBest = snakeScore end
+		spawnSnakeFood()
+	else
+		table.remove(snakeBody)
+	end
+	renderSnake()
+end
+
 local function onStep(dt)
 	if isQuitting or not Camera then return end
 	local safeDt = math.clamp(dt or 1 / 60, 0, 0.1)
 	local spikeFrame = (dt or 0) > 0.12
+
+	stepSnake(safeDt)
 
 	local nowL = os.clock()
 	if nowL - lastLightApply > 0.6 then
@@ -1893,6 +2158,7 @@ end)
 quitBtn.Activated:Connect(function()
 	if isQuitting then return end
 	isQuitting = true
+	snakePaused = true
 	setAiming(false)
 	isFiring = false
 	applyNoFog(false)
