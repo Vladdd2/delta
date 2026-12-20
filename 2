@@ -3,16 +3,15 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Lighting = game:GetService("Lighting")
 local HttpService = game:GetService("HttpService")
+local TweenService = game:GetService("TweenService")
+local TextChatService = game:GetService("TextChatService")
 local LocalPlayer = Players.LocalPlayer
 
 local Camera = workspace.CurrentCamera
 workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
-	if workspace.CurrentCamera then
-		Camera = workspace.CurrentCamera
-	end
+	if workspace.CurrentCamera then Camera = workspace.CurrentCamera end
 end)
 
--- Сохраняем исходное освещение, чтобы при выключении NoFog и FullBright всё возвращалось
 local originalLighting = {
 	FogEnd = Lighting.FogEnd,
 	FogStart = Lighting.FogStart,
@@ -24,20 +23,14 @@ local originalLighting = {
 	ClockTime = Lighting.ClockTime,
 	AtmosphereDensity = nil
 }
-
 local initialAtmosphere = Lighting:FindFirstChildOfClass("Atmosphere")
-if initialAtmosphere then
-	originalLighting.AtmosphereDensity = initialAtmosphere.Density
-end
+if initialAtmosphere then originalLighting.AtmosphereDensity = initialAtmosphere.Density end
 
-local configSlots = {
-	"cfg_1",
-	"cfg_2",
-	"cfg_3"
-}
+local configSlots = { "cfg_1", "cfg_2", "cfg_3" }
 local currentConfigIndex = 1
 local memoryConfigStore = {}
-local memoryAutoExecStore = nil
+local AUTOEXEC_CFG_PATH = "ProjectDelta_autoexec_cfg.json"
+local AUTOEXEC_SCRIPT_PATH = "autoexec/ProjectDelta_AutoExec.lua"
 
 local paletteColors = {
 	{ name = "Красный", color = Color3.fromRGB(255, 65, 65) },
@@ -62,24 +55,91 @@ local settings = {
 	Names = false,
 	Distance = false,
 	AimBot = false,
+	BotAim = true,
 	DrawFOV = false,
-	TargetPart = "Head",
 	NoFog = false,
 	FullBright = false,
 	MusicPlaying = false,
 	MusicLooped = true,
 	MusicVolume = 5,
+
 	MobESP = false,
-	ESPColorIndex = 1,
+	LootESP = false,
+	WeaponESP = false,
+	CorpseESP = false,
+	ContainerESP = false,
+	VendingESP = false,
+	BotSpawnNotify = true,
+	LongKillMeme = true,
+
+	PlayerColorIndex = 1,
+	BotColorIndex = 3,
+	LootColorIndex = 5,
+	WeaponColorIndex = 4,
+	CorpseColorIndex = 9,
+	ContainerColorIndex = 7,
+	VendingColorIndex = 8,
+
 	ESPColorShift = 0,
 	MenuScale = 1.0,
 	AutoLoadConfig = false
 }
 
+local worldESPConfig = {
+	FallbackRescanInterval = 2.5,
+	MaxHighlights = 16,
+	MinPlayerHideDist = 2,
+	MinBotHideDist = 5,
+	DwellHideSeconds = 2,
+	BoxDwellRadius = 12,
+	CorpseDwellRadius = 10,
+	MaxBotDist = 1400,
+	MaxWorldDist = 350,
+	MemeKillDistance = 150,
+
+	ExcludedKeywords = {
+		"ghost", "barrel", "hitbox", "wasteland pants", "wasteland_pants", "wastelandpants"
+	},
+	BotKeywords = { "ocupant", "occupant", "soldier", "sniper", "bandit", "wasteland", "guard", "raider", "bot", "ai", "boss" },
+	VendingKeywords = { "watermachine", "foodmachine", "vending", "drink", "snack", "вода", "закуск" },
+	CorpseKeywords = { "corpse", "dead", "body", "ragdoll", "remains", "труп" },
+	ContainerKeywords = { "crate", "chest", "box", "container", "safe", "locker", "bag", "stash", "case", "ящик", "сейф" },
+	LootKeywords = { "ai-2", "ai2", "medkit", "bandage", "mag", "magazine", "ammo", "pill", "morphine", "key", "battery", "scrap" },
+	WeaponKeywords = { "saiga", "ak", "m4", "ar", "rifle", "pistol", "shotgun", "sniper", "gun", "weapon", "smg", "scar", "mp5" }
+}
+
+local botNotifyConfig = {
+	SoundId = "",
+	SoundVolume = 0.85,
+	ShowAllByDefault = true,
+	NotifyAllByDefault = true
+}
+
+local memeConfig = {
+	UseTextMeme = true,
+	ImageId = "" -- Оставь пустым для текстового мема или укажи рабочий rbxassetid://...
+}
+
+local killLogState = {
+	LastSignature = "",
+	LastTime = 0,
+	Cooldown = 2.0,
+	AllowAnyKillForTest = false
+}
+
+local knownBotTypes = {}
+local botShowFilter = {}
+local botNotifyFilter = {}
+local activeBotInstances = {}
+
+local knownBoxTypes = {}
+local boxShowFilter = {}
+local boxShowAllByDefault = true
+
 local aimOptions = {
 	FOV = 120,
 	Smoothness = 5,
-	TargetPartsList = {"Голова (Head)", "Торс (RootPart)"},
+	TargetPartsList = { "Голова (Head)", "Торс (RootPart)" },
 	PartIndex = 1
 }
 
@@ -99,18 +159,12 @@ local function applyNoFog(state)
 	pcall(function()
 		local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
 		if state then
-			Lighting.FogEnd = 1e7
-			Lighting.FogStart = 1e7 - 1
-			if atmo then
-				atmo.Density = 0
-			end
+			Lighting.FogEnd = 1e7; Lighting.FogStart = 1e7 - 1
+			if atmo then atmo.Density = 0 end
 		else
-			Lighting.FogEnd = originalLighting.FogEnd
-			Lighting.FogStart = originalLighting.FogStart
+			Lighting.FogEnd = originalLighting.FogEnd; Lighting.FogStart = originalLighting.FogStart
 			Lighting.FogColor = originalLighting.FogColor
-			if atmo and originalLighting.AtmosphereDensity ~= nil then
-				atmo.Density = originalLighting.AtmosphereDensity
-			end
+			if atmo and originalLighting.AtmosphereDensity ~= nil then atmo.Density = originalLighting.AtmosphereDensity end
 		end
 	end)
 end
@@ -118,80 +172,330 @@ end
 local function applyFullBright(state)
 	pcall(function()
 		if state then
-			Lighting.Ambient = Color3.fromRGB(255, 255, 255)
-			Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
-			Lighting.GlobalShadows = false
-			Lighting.Brightness = 2
-			Lighting.ClockTime = 14
+			Lighting.Ambient = Color3.fromRGB(255, 255, 255); Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
+			Lighting.GlobalShadows = false; Lighting.Brightness = 2; Lighting.ClockTime = 14
 		else
-			Lighting.Ambient = originalLighting.Ambient
-			Lighting.OutdoorAmbient = originalLighting.OutdoorAmbient
-			Lighting.GlobalShadows = originalLighting.GlobalShadows
-			Lighting.Brightness = originalLighting.Brightness
+			Lighting.Ambient = originalLighting.Ambient; Lighting.OutdoorAmbient = originalLighting.OutdoorAmbient
+			Lighting.GlobalShadows = originalLighting.GlobalShadows; Lighting.Brightness = originalLighting.Brightness
 			Lighting.ClockTime = originalLighting.ClockTime
 		end
 	end)
 end
 
-local function getESPColor()
-	local entry = paletteColors[settings.ESPColorIndex] or paletteColors[1]
-	local baseColor = entry.color
+local function getPaletteColor(index)
+	local entry = paletteColors[index] or paletteColors[1]
+	local c = entry.color
 	if settings.ESPColorShift and settings.ESPColorShift ~= 0 then
-		local h, s, v = baseColor:ToHSV()
-		local shiftedHue = (h + (settings.ESPColorShift / 360)) % 1
-		return Color3.fromHSV(shiftedHue, math.clamp(s, 0.2, 1), math.clamp(v, 0.35, 1))
+		local h, s, v = c:ToHSV()
+		return Color3.fromHSV((h + settings.ESPColorShift / 360) % 1, math.clamp(s, 0.2, 1), math.clamp(v, 0.35, 1))
 	end
-	return baseColor
+	return c
 end
 
 local function getRainbowColor(offset)
-	local hue = ((os.clock() * 0.65) + (offset or 0)) % 1
-	return Color3.fromHSV(hue, 0.9, 1)
+	return Color3.fromHSV(((os.clock() * 0.65) + (offset or 0)) % 1, 0.9, 1)
+end
+
+local function isLocalCharacter(model)
+	if not model then return false end
+	if LocalPlayer.Character and (model == LocalPlayer.Character or model:IsDescendantOf(LocalPlayer.Character)) then return true end
+	if string.lower(model.Name) == string.lower(LocalPlayer.Name) then return true end
+	return false
+end
+
+local function hasKeyword(str, list)
+	local s = string.lower(str or "")
+	for _, kw in ipairs(list) do if string.find(s, kw, 1, true) then return true end end
+	return false
+end
+
+local function isExcluded(obj)
+	if not obj then return true end
+	if hasKeyword(obj.Name, worldESPConfig.ExcludedKeywords) then return true end
+	local parent = obj.Parent
+	while parent and parent ~= workspace do
+		if hasKeyword(parent.Name, { "ghost" }) then return true end
+		parent = parent.Parent
+	end
+	return false
 end
 
 local function isCharacterInvisible(char)
 	if not char or not char.Parent then return false end
-	local totalParts = 0
-	local invisibleParts = 0
-
+	local total, invis = 0, 0
 	for _, desc in ipairs(char:GetDescendants()) do
 		if desc:IsA("BasePart") and desc.Name ~= "HumanoidRootPart" then
-			totalParts = totalParts + 1
-			if desc.Transparency >= 0.85 or desc.LocalTransparencyModifier >= 0.85 then
-				invisibleParts = invisibleParts + 1
-			end
-		elseif desc:IsA("Decal") or desc:IsA("Texture") then
-			if desc.Transparency >= 0.85 then
-				invisibleParts = invisibleParts + 0.5
-			end
+			total += 1
+			if desc.Transparency >= 0.85 or desc.LocalTransparencyModifier >= 0.85 then invis += 1 end
 		end
 	end
-
-	return totalParts > 0 and (invisibleParts / totalParts) >= 0.65
+	return total > 0 and (invis / total) >= 0.65
 end
 
 local highlightsFolder = Instance.new("Folder")
 highlightsFolder.Name = "ProjectDeltaHighlights"
-highlightsFolder.Parent = game:GetService("CoreGui")
+pcall(function() highlightsFolder.Parent = game:GetService("CoreGui") end)
+if not highlightsFolder.Parent then highlightsFolder.Parent = LocalPlayer:WaitForChild("PlayerGui") end
 
 local playerGui = LocalPlayer:WaitForChild("PlayerGui")
 
--- Объект звука для Бумбокса
 local boomboxSound = Instance.new("Sound")
 boomboxSound.Name = "LocalBoombox"
 boomboxSound.Volume = settings.MusicVolume / 10
 boomboxSound.Looped = settings.MusicLooped
 boomboxSound.Parent = playerGui
 
--- 1. Интерфейс (без изменения поведения мыши при открытии/закрытии)
+local botSpawnSound = Instance.new("Sound")
+botSpawnSound.Name = "BotSpawnAlertSound"
+botSpawnSound.Volume = botNotifyConfig.SoundVolume
+botSpawnSound.Parent = playerGui
+
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "AdvancedTabbedMenu"
 screenGui.ResetOnSpawn = false
 screenGui.IgnoreGuiInset = true
 screenGui.Parent = playerGui
 
+-- === МЕМ ПРИ КИЛЕ > MemeKillDistance (ЛЕВЫЙ НИЖНИЙ УГОЛ) ===
+local memePanel = Instance.new("Frame")
+memePanel.Size = UDim2.new(0, 268, 0, 210)
+memePanel.Position = UDim2.new(0, -290, 1, -226)
+memePanel.BackgroundColor3 = Color3.fromRGB(18, 19, 25)
+memePanel.BorderSizePixel = 0
+memePanel.ClipsDescendants = true
+memePanel.ZIndex = 200
+memePanel.Parent = screenGui
+Instance.new("UICorner", memePanel).CornerRadius = UDim.new(0, 10)
+local memeStroke = Instance.new("UIStroke")
+memeStroke.Color = Color3.fromRGB(255, 65, 65)
+memeStroke.Thickness = 1.6
+memeStroke.Parent = memePanel
+
+local memeLabel = Instance.new("TextLabel")
+memeLabel.Size = UDim2.new(1, -12, 0, 22)
+memeLabel.Position = UDim2.new(0, 6, 0, 6)
+memeLabel.BackgroundTransparency = 1
+memeLabel.Text = "КИЛЛ ДАЛЕКО!"
+memeLabel.TextColor3 = Color3.fromRGB(255, 215, 60)
+memeLabel.Font = Enum.Font.GothamBlack
+memeLabel.TextSize = 11
+memeLabel.ZIndex = 204
+memeLabel.Parent = memePanel
+
+local memeImg = Instance.new("ImageLabel")
+memeImg.Size = UDim2.new(1, -12, 1, -34)
+memeImg.Position = UDim2.new(0, 6, 0, 28)
+memeImg.ScaleType = Enum.ScaleType.Fit
+memeImg.BackgroundTransparency = 1
+memeImg.Visible = false
+memeImg.ZIndex = 202
+memeImg.Parent = memePanel
+
+local memeCard = Instance.new("Frame")
+memeCard.Size = UDim2.new(1, -12, 1, -34)
+memeCard.Position = UDim2.new(0, 6, 0, 28)
+memeCard.BackgroundColor3 = Color3.fromRGB(12, 13, 18)
+memeCard.BorderSizePixel = 0
+memeCard.ZIndex = 201
+memeCard.Parent = memePanel
+Instance.new("UICorner", memeCard).CornerRadius = UDim.new(0, 8)
+local memeCardStroke = Instance.new("UIStroke")
+memeCardStroke.Color = Color3.fromRGB(58, 63, 80)
+memeCardStroke.Thickness = 1
+memeCardStroke.Parent = memeCard
+
+local memeTopText = Instance.new("TextLabel")
+memeTopText.Size = UDim2.new(1, -12, 0, 38)
+memeTopText.Position = UDim2.new(0, 6, 0, 12)
+memeTopText.BackgroundTransparency = 1
+memeTopText.Text = "БРАТАН"
+memeTopText.TextColor3 = Color3.fromRGB(255, 255, 255)
+memeTopText.TextStrokeTransparency = 0
+memeTopText.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+memeTopText.Font = Enum.Font.GothamBlack
+memeTopText.TextSize = 30
+memeTopText.ZIndex = 203
+memeTopText.Parent = memeCard
+
+local memeBottomText = Instance.new("TextLabel")
+memeBottomText.Size = UDim2.new(1, -12, 0, 76)
+memeBottomText.Position = UDim2.new(0, 6, 1, -86)
+memeBottomText.BackgroundTransparency = 1
+memeBottomText.Text = "МНЕ КАЖЕТСЯ\nЭТО НИХУЯ НЕ ЛЕГИТ"
+memeBottomText.TextColor3 = Color3.fromRGB(255, 255, 255)
+memeBottomText.TextStrokeTransparency = 0
+memeBottomText.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+memeBottomText.Font = Enum.Font.GothamBlack
+memeBottomText.TextSize = 19
+memeBottomText.ZIndex = 203
+memeBottomText.Parent = memeCard
+
+local function refreshMemeVisual()
+	local id = tostring(memeConfig.ImageId or "")
+	if not memeConfig.UseTextMeme and id ~= "" and id ~= "rbxassetid://0" then
+		memeImg.Image = id
+		memeImg.Visible = true
+		memeCard.Visible = false
+	else
+		memeImg.Visible = false
+		memeCard.Visible = true
+	end
+end
+refreshMemeVisual()
+
+local memeActiveUntil = 0
+local function triggerMemeAlert(dist)
+	if not settings.LongKillMeme then return end
+	memeLabel.Text = string.format("КИЛЛ НА %d МЕТРОВ!", math.floor(dist))
+	refreshMemeVisual()
+	memeActiveUntil = os.clock() + 4.5
+	TweenService:Create(memePanel, TweenInfo.new(0.45, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+		Position = UDim2.new(0, 16, 1, -226)
+	}):Play()
+	task.delay(4.5, function()
+		if os.clock() >= memeActiveUntil and memePanel.Parent then
+			TweenService:Create(memePanel, TweenInfo.new(0.4, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {
+				Position = UDim2.new(0, -290, 1, -226)
+			}):Play()
+		end
+	end)
+end
+
+-- === КИЛЛ-ЛОГ ПАРСЕР (TextChatService + UI баннеры) ===
+local function normalizeText(raw)
+	if type(raw) ~= "string" then return "" end
+	return string.gsub(raw, "<[^>]+>", "")
+end
+
+local function isLocalKiller(killerName)
+	if killLogState.AllowAnyKillForTest then return true end
+	local k = string.lower(killerName or "")
+	local n = string.lower(LocalPlayer.Name or "")
+	local dn = string.lower(LocalPlayer.DisplayName or "")
+	return (n ~= "" and k == n) or (dn ~= "" and k == dn)
+end
+
+local function processKillMessage(rawText)
+	if not settings.LongKillMeme then return end
+	local text = normalizeText(rawText)
+	if text == "" then return end
+
+	local victim, killer = string.match(text, "([%w_%-%.]+)%s+killed%s+by%s+([%w_%-%.]+)")
+	if not killer then return end
+
+	local dist = tonumber(string.match(text, "([%d%.]+)%s*meters?%s+away"))
+	if not dist or not isLocalKiller(killer) then return end
+	if dist < worldESPConfig.MemeKillDistance then return end
+
+	local sig = tostring(victim) .. "|" .. tostring(killer) .. "|" .. tostring(math.floor(dist))
+	local now = os.clock()
+	if sig == killLogState.LastSignature and (now - killLogState.LastTime) < killLogState.Cooldown then
+		return
+	end
+	killLogState.LastSignature = sig
+	killLogState.LastTime = now
+	triggerMemeAlert(dist)
+end
+
+pcall(function()
+	TextChatService.MessageReceived:Connect(function(msg)
+		if msg then processKillMessage(msg.Text or "") end
+	end)
+end)
+
+local watchedLabels = setmetatable({}, { __mode = "k" })
+local function hookLabel(lbl)
+	if not lbl:IsA("TextLabel") or watchedLabels[lbl] then return end
+	watchedLabels[lbl] = true
+	processKillMessage(lbl.Text)
+	lbl:GetPropertyChangedSignal("Text"):Connect(function()
+		processKillMessage(lbl.Text)
+	end)
+end
+
+for _, desc in ipairs(playerGui:GetDescendants()) do
+	if desc:IsA("TextLabel") and string.find(string.lower(desc.Text), "killed by", 1, true) then
+		hookLabel(desc)
+	end
+end
+
+playerGui.DescendantAdded:Connect(function(desc)
+	if desc:IsA("TextLabel") then
+		task.defer(function()
+			if desc.Parent and string.find(string.lower(desc.Text), "killed by", 1, true) then
+				hookLabel(desc)
+			end
+		end)
+	end
+end)
+
+-- === ТОСТЫ СПАВНА БОТОВ ===
+local toastContainer = Instance.new("Frame")
+toastContainer.Size = UDim2.new(0, 290, 1, -24)
+toastContainer.Position = UDim2.new(1, -306, 0, 12)
+toastContainer.BackgroundTransparency = 1
+toastContainer.Parent = screenGui
+
+local function showBotSpawnToast(botName)
+	if not settings.BotSpawnNotify then return end
+	local enabled = botNotifyFilter[botName]
+	if enabled == nil then enabled = botNotifyConfig.NotifyAllByDefault end
+	if not enabled then return end
+
+	if botNotifyConfig.SoundId ~= "" then
+		pcall(function()
+			botSpawnSound.SoundId = botNotifyConfig.SoundId
+			botSpawnSound.TimePosition = 0
+			botSpawnSound:Play()
+		end)
+	end
+
+	local toast = Instance.new("Frame")
+	toast.Size = UDim2.new(1, 0, 0, 58)
+	toast.Position = UDim2.new(1.35, 0, 1, -70)
+	toast.BackgroundColor3 = Color3.fromRGB(23, 25, 33)
+	toast.BorderSizePixel = 0
+	toast.Parent = toastContainer
+	Instance.new("UICorner", toast).CornerRadius = UDim.new(0, 10)
+	local stroke = Instance.new("UIStroke"); stroke.Color = Color3.fromRGB(255, 165, 45); stroke.Thickness = 1.4; stroke.Parent = toast
+
+	local accent = Instance.new("Frame")
+	accent.Size = UDim2.new(0, 4, 1, -12); accent.Position = UDim2.new(0, 6, 0, 6)
+	accent.BackgroundColor3 = Color3.fromRGB(255, 165, 45); accent.BorderSizePixel = 0; accent.Parent = toast
+	Instance.new("UICorner", accent).CornerRadius = UDim.new(1, 0)
+
+	local lblTitle = Instance.new("TextLabel")
+	lblTitle.Size = UDim2.new(1, -24, 0, 20); lblTitle.Position = UDim2.new(0, 18, 0, 8)
+	lblTitle.BackgroundTransparency = 1; lblTitle.Text = "СПАВН БОТА"; lblTitle.TextColor3 = Color3.fromRGB(255, 185, 85)
+	lblTitle.Font = Enum.Font.GothamBlack; lblTitle.TextSize = 11; lblTitle.TextXAlignment = Enum.TextXAlignment.Left; lblTitle.Parent = toast
+
+	local lblName = Instance.new("TextLabel")
+	lblName.Size = UDim2.new(1, -24, 0, 22); lblName.Position = UDim2.new(0, 18, 0, 28)
+	lblName.BackgroundTransparency = 1; lblName.Text = botName; lblName.TextColor3 = Color3.fromRGB(240, 244, 255)
+	lblName.Font = Enum.Font.GothamBold; lblName.TextSize = 13; lblName.TextXAlignment = Enum.TextXAlignment.Left; lblName.Parent = toast
+
+	for _, child in ipairs(toastContainer:GetChildren()) do
+		if child:IsA("Frame") and child ~= toast then
+			TweenService:Create(child, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Position = child.Position - UDim2.new(0, 0, 0, 66)
+			}):Play()
+		end
+	end
+
+	TweenService:Create(toast, TweenInfo.new(0.45, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Position = UDim2.new(0, 0, 1, -70) }):Play()
+	task.delay(3.4, function()
+		if not toast.Parent then return end
+		local outTween = TweenService:Create(toast, TweenInfo.new(0.38, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {
+			Position = UDim2.new(1.35, 0, toast.Position.Y.Scale, toast.Position.Y.Offset)
+		})
+		outTween:Play()
+		outTween.Completed:Connect(function() toast:Destroy() end)
+	end)
+end
+
+-- === ГЛАВНОЕ МЕНЮ ===
 local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 356, 0, 468)
+frame.Size = UDim2.new(0, 368, 0, 476)
 frame.Position = UDim2.new(0, 20, 0, 20)
 frame.BackgroundColor3 = Color3.fromRGB(21, 22, 28)
 frame.BorderSizePixel = 0
@@ -201,105 +505,154 @@ frame.Parent = screenGui
 local uiScale = Instance.new("UIScale")
 uiScale.Scale = settings.MenuScale
 uiScale.Parent = frame
-
-local uiCorner = Instance.new("UICorner")
-uiCorner.CornerRadius = UDim.new(0, 12)
-uiCorner.Parent = frame
-
-local frameStroke = Instance.new("UIStroke")
-frameStroke.Color = Color3.fromRGB(54, 59, 74)
-frameStroke.Thickness = 1.2
-frameStroke.Parent = frame
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 12)
+local frameStroke = Instance.new("UIStroke"); frameStroke.Color = Color3.fromRGB(54, 59, 74); frameStroke.Thickness = 1.2; frameStroke.Parent = frame
 
 local headerBar = Instance.new("Frame")
-headerBar.Size = UDim2.new(1, -16, 0, 32)
-headerBar.Position = UDim2.new(0, 8, 0, 6)
-headerBar.BackgroundColor3 = Color3.fromRGB(29, 31, 39)
-headerBar.BorderSizePixel = 0
-headerBar.Parent = frame
-
-local headerCorner = Instance.new("UICorner")
-headerCorner.CornerRadius = UDim.new(0, 8)
-headerCorner.Parent = headerBar
+headerBar.Size = UDim2.new(1, -16, 0, 32); headerBar.Position = UDim2.new(0, 8, 0, 6)
+headerBar.BackgroundColor3 = Color3.fromRGB(29, 31, 39); headerBar.BorderSizePixel = 0; headerBar.Parent = frame
+Instance.new("UICorner", headerBar).CornerRadius = UDim.new(0, 8)
 
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -12, 1, 0)
-title.Position = UDim2.new(0, 6, 0, 0)
-title.BackgroundTransparency = 1
-title.Text = "ПРОЕКТ DELTA  •  CHAMS + ADMIN CHECK + CONFIG"
-title.TextColor3 = Color3.fromRGB(225, 230, 242)
-title.Font = Enum.Font.GothamBold
-title.TextSize = 11
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.Parent = headerBar
+title.Size = UDim2.new(1, -12, 1, 0); title.Position = UDim2.new(0, 6, 0, 0)
+title.BackgroundTransparency = 1; title.Text = "ПРОЕКТ DELTA  •  FULL ESP + KILL MEME"
+title.TextColor3 = Color3.fromRGB(225, 230, 242); title.Font = Enum.Font.GothamBold; title.TextSize = 11
+title.TextXAlignment = Enum.TextXAlignment.Left; title.Parent = headerBar
 
 local buttons = {}
-local isBinding = false
-local isAiming = false
-local isDraggingSlider = false
-local isResizingMenu = false
-local tabContents = {}
-local tabButtons = {}
+local isBinding, isAiming, isDraggingSlider, isResizingMenu = false, false, false, false
+local tabContents, tabButtons = {}, {}
 local currentTab = "Visual"
 local activeBindConnection = nil
 
 local function stopBinding()
 	isBinding = false
-	if activeBindConnection then
-		activeBindConnection:Disconnect()
-		activeBindConnection = nil
+	if activeBindConnection then activeBindConnection:Disconnect(); activeBindConnection = nil end
+end
+
+local dropdownPanel = Instance.new("ScrollingFrame")
+dropdownPanel.BackgroundColor3 = Color3.fromRGB(24, 26, 35)
+dropdownPanel.BorderSizePixel = 0
+dropdownPanel.ScrollBarThickness = 4
+dropdownPanel.Visible = false
+dropdownPanel.ZIndex = 90
+dropdownPanel.Parent = screenGui
+Instance.new("UICorner", dropdownPanel).CornerRadius = UDim.new(0, 8)
+local ddStroke = Instance.new("UIStroke"); ddStroke.Color = Color3.fromRGB(76, 132, 255); ddStroke.Thickness = 1.3; ddStroke.Parent = dropdownPanel
+local ddLayout = Instance.new("UIListLayout"); ddLayout.Padding = UDim.new(0, 4); ddLayout.Parent = dropdownPanel
+
+local activeDropdownOwner = nil
+local activeDropdownParentScroll = nil
+
+local function closeDropdown()
+	dropdownPanel.Visible = false
+	activeDropdownOwner = nil
+	activeDropdownParentScroll = nil
+end
+
+local function updateDropdownPosition()
+	if not dropdownPanel.Visible or not activeDropdownOwner or not frame.Visible then return end
+	if activeDropdownParentScroll and not activeDropdownParentScroll.Visible then closeDropdown(); return end
+	local absPos = activeDropdownOwner.AbsolutePosition
+	local absSize = activeDropdownOwner.AbsoluteSize
+	local panelW = math.max(180, absSize.X)
+	local panelH = dropdownPanel.Size.Y.Offset
+	local viewH = Camera and Camera.ViewportSize.Y or 900
+
+	if activeDropdownParentScroll then
+		local sp = activeDropdownParentScroll.AbsolutePosition
+		local ss = activeDropdownParentScroll.AbsoluteSize
+		if absPos.Y + absSize.Y < sp.Y or absPos.Y > sp.Y + ss.Y then
+			dropdownPanel.Visible = false
+			return
+		end
 	end
+
+	local belowY = absPos.Y + absSize.Y + 4
+	local yPos = belowY
+	if belowY + panelH > viewH - 8 then
+		yPos = math.max(8, absPos.Y - panelH - 4)
+	end
+
+	dropdownPanel.Size = UDim2.new(0, panelW, 0, panelH)
+	dropdownPanel.Position = UDim2.new(0, absPos.X, 0, yPos)
+end
+
+local function toggleDropdownUnderButton(ownerBtn, parentScroll, titleText, items, onSelect, isMultiToggle)
+	if dropdownPanel.Visible and activeDropdownOwner == ownerBtn then closeDropdown(); return end
+	activeDropdownOwner = ownerBtn
+	activeDropdownParentScroll = parentScroll
+
+	for _, ch in ipairs(dropdownPanel:GetChildren()) do
+		if ch:IsA("TextButton") or ch:IsA("TextLabel") then ch:Destroy() end
+	end
+
+	local head = Instance.new("TextLabel")
+	head.Size = UDim2.new(1, -8, 0, 22)
+	head.BackgroundTransparency = 1; head.Text = titleText
+	head.TextColor3 = Color3.fromRGB(165, 200, 255); head.Font = Enum.Font.GothamBold; head.TextSize = 11; head.ZIndex = 91; head.Parent = dropdownPanel
+
+	for _, item in ipairs(items) do
+		local row = Instance.new("TextButton")
+		row.Size = UDim2.new(1, -8, 0, 26)
+		row.BackgroundColor3 = item.active and Color3.fromRGB(36, 158, 92) or Color3.fromRGB(36, 40, 52)
+		row.TextColor3 = Color3.fromRGB(255, 255, 255); row.Font = Enum.Font.GothamBold; row.TextSize = 11; row.BorderSizePixel = 0; row.ZIndex = 91
+		row.Text = isMultiToggle and ((item.active and "[✓] " or "[ ] ") .. item.label) or item.label
+		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6); row.Parent = dropdownPanel
+
+		row.MouseButton1Click:Connect(function()
+			onSelect(item)
+			if not isMultiToggle then closeDropdown() else
+				item.active = not item.active
+				row.BackgroundColor3 = item.active and Color3.fromRGB(36, 158, 92) or Color3.fromRGB(36, 40, 52)
+				row.Text = (item.active and "[✓] " or "[ ] ") .. item.label
+			end
+		end)
+	end
+
+	local panelH = math.clamp((#items + 1) * 30 + 8, 56, 200)
+	dropdownPanel.Size = UDim2.new(0, math.max(180, ownerBtn.AbsoluteSize.X), 0, panelH)
+	dropdownPanel.CanvasSize = UDim2.new(0, 0, 0, (#items + 1) * 30 + 8)
+	dropdownPanel.Visible = true
+	updateDropdownPosition()
 end
 
 local function createTabButton(name, text, xPos, width)
 	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(0, width, 0, 26)
-	btn.Position = UDim2.new(0, xPos, 0, 44)
-	btn.Text = text
-	btn.TextColor3 = (name == currentTab) and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(165, 172, 190)
-	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 11
+	btn.Size = UDim2.new(0, width, 0, 26); btn.Position = UDim2.new(0, xPos, 0, 44)
+	btn.Text = text; btn.TextColor3 = (name == currentTab) and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(165, 172, 190)
+	btn.Font = Enum.Font.GothamBold; btn.TextSize = 11
 	btn.BackgroundColor3 = (name == currentTab) and Color3.fromRGB(68, 118, 235) or Color3.fromRGB(32, 34, 42)
-	btn.BorderSizePixel = 0
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 7)
-	corner.Parent = btn
-	btn.Parent = frame
+	btn.BorderSizePixel = 0; Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7); btn.Parent = frame
 
 	local content = Instance.new("ScrollingFrame")
-	content.Size = UDim2.new(1, -16, 1, -112)
-	content.Position = UDim2.new(0, 8, 0, 76)
-	content.BackgroundTransparency = 1
-	content.BorderSizePixel = 0
-	content.CanvasSize = UDim2.new(0, 0, 0, 560)
-	content.ScrollBarThickness = 4
+	content.Size = UDim2.new(1, -16, 1, -112); content.Position = UDim2.new(0, 8, 0, 76)
+	content.BackgroundTransparency = 1; content.BorderSizePixel = 0
+	content.CanvasSize = UDim2.new(0, 0, 0, 680); content.ScrollBarThickness = 4
 	content.ScrollBarImageColor3 = Color3.fromRGB(85, 95, 120)
-	content.Visible = (name == currentTab)
-	content.Parent = frame
+	content.Visible = (name == currentTab); content.Parent = frame
 
-	tabContents[name] = content
-	tabButtons[name] = btn
+	tabContents[name] = content; tabButtons[name] = btn
 
 	btn.MouseButton1Click:Connect(function()
-		for tabName, cont in pairs(tabContents) do
-			cont.Visible = (tabName == name)
-		end
+		closeDropdown()
+		for k, cont in pairs(tabContents) do cont.Visible = (k == name) end
 		currentTab = name
-		for tName, tBtn in pairs(tabButtons) do
-			local active = (tName == name)
+		for k, tBtn in pairs(tabButtons) do
+			local active = (k == name)
 			tBtn.BackgroundColor3 = active and Color3.fromRGB(68, 118, 235) or Color3.fromRGB(32, 34, 42)
 			tBtn.TextColor3 = active and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(165, 172, 190)
 		end
 	end)
-
 	return content
 end
 
-local visualTab = createTabButton("Visual", "Визуал", 8, 64)
-local aimTab = createTabButton("Aim", "Аим", 76, 54)
-local worldTab = createTabButton("World", "Мир", 134, 54)
-local musicTab = createTabButton("Music", "Музыка", 192, 70)
-local configTab = createTabButton("Config", "Конфиг", 266, 82)
+local visualTab = createTabButton("Visual", "Визуал", 8, 56)
+local lootTab   = createTabButton("Loot",   "Лут",    68, 44)
+local aimTab    = createTabButton("Aim",    "Аим",    116, 44)
+local worldTab  = createTabButton("World",  "Мир",    164, 44)
+local musicTab  = createTabButton("Music",  "Музыка", 212, 62)
+local configTab = createTabButton("Config", "Конфиг", 278, 82)
 
 local function refreshToggleVisual(name)
 	local item = buttons[name]
@@ -311,228 +664,92 @@ end
 
 local function refreshBindText(name)
 	local item = buttons[name]
-	if item and item.bindBtn then
-		item.bindBtn.Text = binds[name] and binds[name].Name or "[НЕТ]"
-	end
+	if item and item.bindBtn then item.bindBtn.Text = binds[name] and binds[name].Name or "[НЕТ]" end
 end
 
--- Переключатель + кнопка бинда + отдельная кнопка «X» для снятия бинда
 local function createToggle(parentTab, name, text, yPos, onChange)
 	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(1, -84, 0, 32)
-	btn.Position = UDim2.new(0, 0, 0, yPos)
-	btn.Text = text .. ": ВЫКЛ"
-	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 12
-	btn.BackgroundColor3 = Color3.fromRGB(168, 48, 56)
-	btn.BorderSizePixel = 0
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 8)
-	corner.Parent = btn
-	btn.Parent = parentTab
+	btn.Size = UDim2.new(1, -84, 0, 32); btn.Position = UDim2.new(0, 0, 0, yPos)
+	btn.Text = text .. ": " .. (settings[name] and "ВКЛ" or "ВЫКЛ")
+	btn.TextColor3 = Color3.fromRGB(255, 255, 255); btn.Font = Enum.Font.GothamBold; btn.TextSize = 12
+	btn.BackgroundColor3 = settings[name] and Color3.fromRGB(36, 158, 92) or Color3.fromRGB(168, 48, 56)
+	btn.BorderSizePixel = 0; Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8); btn.Parent = parentTab
 
 	local bindBtn = Instance.new("TextButton")
-	bindBtn.Size = UDim2.new(0, 50, 0, 32)
-	bindBtn.Position = UDim2.new(1, -80, 0, yPos)
+	bindBtn.Size = UDim2.new(0, 50, 0, 32); bindBtn.Position = UDim2.new(1, -80, 0, yPos)
 	bindBtn.Text = binds[name] and binds[name].Name or "[НЕТ]"
-	bindBtn.TextColor3 = Color3.fromRGB(210, 216, 230)
-	bindBtn.BackgroundColor3 = Color3.fromRGB(34, 37, 46)
-	bindBtn.Font = Enum.Font.GothamBold
-	bindBtn.TextSize = 10
-	bindBtn.BorderSizePixel = 0
-	local bindCorner = Instance.new("UICorner")
-	bindCorner.CornerRadius = UDim.new(0, 8)
-	bindCorner.Parent = bindBtn
-	local bindStroke = Instance.new("UIStroke")
-	bindStroke.Color = Color3.fromRGB(58, 63, 78)
-	bindStroke.Thickness = 1
-	bindStroke.Parent = bindBtn
-	bindBtn.Parent = parentTab
+	bindBtn.TextColor3 = Color3.fromRGB(210, 216, 230); bindBtn.BackgroundColor3 = Color3.fromRGB(34, 37, 46)
+	bindBtn.Font = Enum.Font.GothamBold; bindBtn.TextSize = 10; Instance.new("UICorner", bindBtn).CornerRadius = UDim.new(0, 8); bindBtn.Parent = parentTab
 
-	local clearBindBtn = Instance.new("TextButton")
-	clearBindBtn.Size = UDim2.new(0, 26, 0, 32)
-	clearBindBtn.Position = UDim2.new(1, -26, 0, yPos)
-	clearBindBtn.Text = "X"
-	clearBindBtn.TextColor3 = Color3.fromRGB(255, 130, 135)
-	clearBindBtn.BackgroundColor3 = Color3.fromRGB(44, 32, 36)
-	clearBindBtn.Font = Enum.Font.GothamBold
-	clearBindBtn.TextSize = 11
-	clearBindBtn.BorderSizePixel = 0
-	local clearCorner = Instance.new("UICorner")
-	clearCorner.CornerRadius = UDim.new(0, 8)
-	clearCorner.Parent = clearBindBtn
-	local clearStroke = Instance.new("UIStroke")
-	clearStroke.Color = Color3.fromRGB(92, 52, 58)
-	clearStroke.Thickness = 1
-	clearStroke.Parent = clearBindBtn
-	clearBindBtn.Parent = parentTab
+	local clearBtn = Instance.new("TextButton")
+	clearBtn.Size = UDim2.new(0, 26, 0, 32); clearBtn.Position = UDim2.new(1, -26, 0, yPos)
+	clearBtn.Text = "X"; clearBtn.TextColor3 = Color3.fromRGB(255, 130, 135); clearBtn.BackgroundColor3 = Color3.fromRGB(44, 32, 36)
+	clearBtn.Font = Enum.Font.GothamBold; clearBtn.TextSize = 11; Instance.new("UICorner", clearBtn).CornerRadius = UDim.new(0, 8); clearBtn.Parent = parentTab
 
-	buttons[name] = {
-		btn = btn,
-		bindBtn = bindBtn,
-		clearBindBtn = clearBindBtn,
-		text = text,
-		onChange = onChange
-	}
+	buttons[name] = { btn = btn, bindBtn = bindBtn, text = text, onChange = onChange }
 
-	clearBindBtn.MouseButton1Click:Connect(function()
-		stopBinding()
-		binds[name] = nil
-		refreshBindText(name)
-	end)
-
+	clearBtn.MouseButton1Click:Connect(function() stopBinding(); binds[name] = nil; refreshBindText(name) end)
 	bindBtn.MouseButton1Click:Connect(function()
 		if isBinding then return end
-		isBinding = true
-		bindBtn.Text = "..."
-		bindBtn.BackgroundColor3 = Color3.fromRGB(55, 62, 82)
-
+		isBinding = true; bindBtn.Text = "..."
 		activeBindConnection = UserInputService.InputBegan:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.Keyboard then
-				if input.KeyCode == Enum.KeyCode.Backspace then
-					binds[name] = nil
-				elseif input.KeyCode ~= Enum.KeyCode.Unknown then
-					binds[name] = input.KeyCode
-				end
-				refreshBindText(name)
-				bindBtn.BackgroundColor3 = Color3.fromRGB(34, 37, 46)
-				stopBinding()
+			if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode ~= Enum.KeyCode.Unknown then
+				binds[name] = (input.KeyCode == Enum.KeyCode.Backspace) and nil or input.KeyCode
+				refreshBindText(name); stopBinding()
 			end
 		end)
 	end)
-
 	btn.MouseButton1Click:Connect(function()
 		if isBinding then return end
-		settings[name] = not settings[name]
-		refreshToggleVisual(name)
-		if buttons[name].onChange then
-			buttons[name].onChange(settings[name])
-		end
+		settings[name] = not settings[name]; refreshToggleVisual(name)
+		if onChange then onChange(settings[name]) end
 	end)
 end
 
 local function createSlider(parentTab, text, yPos, min, max, current, callback)
 	local card = Instance.new("Frame")
-	card.Size = UDim2.new(1, 0, 0, 48)
-	card.Position = UDim2.new(0, 0, 0, yPos)
-	card.BackgroundColor3 = Color3.fromRGB(30, 32, 41)
-	card.BorderSizePixel = 0
-	card.Parent = parentTab
-
-	local cardCorner = Instance.new("UICorner")
-	cardCorner.CornerRadius = UDim.new(0, 8)
-	cardCorner.Parent = card
-
-	local cardStroke = Instance.new("UIStroke")
-	cardStroke.Color = Color3.fromRGB(48, 52, 66)
-	cardStroke.Thickness = 1
-	cardStroke.Parent = card
+	card.Size = UDim2.new(1, 0, 0, 48); card.Position = UDim2.new(0, 0, 0, yPos)
+	card.BackgroundColor3 = Color3.fromRGB(30, 32, 41); card.BorderSizePixel = 0; card.Parent = parentTab
+	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 8)
 
 	local label = Instance.new("TextLabel")
-	label.Size = UDim2.new(1, -16, 0, 18)
-	label.Position = UDim2.new(0, 8, 0, 4)
-	label.BackgroundTransparency = 1
-	label.Text = text .. ": " .. current
-	label.TextColor3 = Color3.fromRGB(220, 225, 238)
-	label.Font = Enum.Font.GothamBold
-	label.TextSize = 11
-	label.TextXAlignment = Enum.TextXAlignment.Left
-	label.Parent = card
+	label.Size = UDim2.new(1, -16, 0, 18); label.Position = UDim2.new(0, 8, 0, 4)
+	label.BackgroundTransparency = 1; label.Text = text .. ": " .. current
+	label.TextColor3 = Color3.fromRGB(220, 225, 238); label.Font = Enum.Font.GothamBold; label.TextSize = 11
+	label.TextXAlignment = Enum.TextXAlignment.Left; label.Parent = card
 
-	local sliderBg = Instance.new("Frame")
-	sliderBg.Size = UDim2.new(1, -16, 0, 8)
-	sliderBg.Position = UDim2.new(0, 8, 0, 29)
-	sliderBg.BackgroundColor3 = Color3.fromRGB(46, 50, 64)
-	sliderBg.BorderSizePixel = 0
-	local bgCorner = Instance.new("UICorner")
-	bgCorner.CornerRadius = UDim.new(1, 0)
-	bgCorner.Parent = sliderBg
-	sliderBg.Parent = card
+	local bg = Instance.new("Frame")
+	bg.Size = UDim2.new(1, -16, 0, 8); bg.Position = UDim2.new(0, 8, 0, 29)
+	bg.BackgroundColor3 = Color3.fromRGB(46, 50, 64); bg.BorderSizePixel = 0; bg.Parent = card
+	Instance.new("UICorner", bg).CornerRadius = UDim.new(1, 0)
 
-	local initialRatio = math.clamp((current - min) / math.max(1, (max - min)), 0, 1)
-
-	local sliderFill = Instance.new("Frame")
-	sliderFill.Size = UDim2.new(initialRatio, 0, 1, 0)
-	sliderFill.BackgroundColor3 = Color3.fromRGB(76, 132, 255)
-	sliderFill.BorderSizePixel = 0
-	local fillCorner = Instance.new("UICorner")
-	fillCorner.CornerRadius = UDim.new(1, 0)
-	fillCorner.Parent = sliderFill
-	sliderFill.Parent = sliderBg
-
-	local thumb = Instance.new("Frame")
-	thumb.Size = UDim2.new(0, 14, 0, 14)
-	thumb.AnchorPoint = Vector2.new(0.5, 0.5)
-	thumb.Position = UDim2.new(initialRatio, 0, 0.5, 0)
-	thumb.BackgroundColor3 = Color3.fromRGB(245, 248, 255)
-	thumb.BorderSizePixel = 0
-	local thumbCorner = Instance.new("UICorner")
-	thumbCorner.CornerRadius = UDim.new(1, 0)
-	thumbCorner.Parent = thumb
-	local thumbStroke = Instance.new("UIStroke")
-	thumbStroke.Color = Color3.fromRGB(76, 132, 255)
-	thumbStroke.Thickness = 2
-	thumbStroke.Parent = thumb
-	thumb.Parent = sliderBg
+	local ratio = math.clamp((current - min) / math.max(1, (max - min)), 0, 1)
+	local fill = Instance.new("Frame"); fill.Size = UDim2.new(ratio, 0, 1, 0); fill.BackgroundColor3 = Color3.fromRGB(76, 132, 255); fill.BorderSizePixel = 0; fill.Parent = bg
+	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+	local thumb = Instance.new("Frame"); thumb.Size = UDim2.new(0, 14, 0, 14); thumb.AnchorPoint = Vector2.new(0.5, 0.5); thumb.Position = UDim2.new(ratio, 0, 0.5, 0); thumb.BackgroundColor3 = Color3.fromRGB(245, 248, 255); thumb.BorderSizePixel = 0; thumb.Parent = bg
+	Instance.new("UICorner", thumb).CornerRadius = UDim.new(1, 0)
 
 	local draggingThis = false
-
-	local function setSliderValue(newVal, fireCallback)
-		local clamped = math.clamp(math.floor(newVal), min, max)
-		local ratio = (clamped - min) / math.max(1, (max - min))
-		sliderFill.Size = UDim2.new(ratio, 0, 1, 0)
-		thumb.Position = UDim2.new(ratio, 0, 0.5, 0)
-		label.Text = text .. ": " .. clamped
-		if fireCallback then
-			callback(clamped)
-		end
+	local function setVal(v, fire)
+		local c = math.clamp(math.floor(v), min, max)
+		local r = (c - min) / math.max(1, (max - min))
+		fill.Size = UDim2.new(r, 0, 1, 0); thumb.Position = UDim2.new(r, 0, 0.5, 0)
+		label.Text = text .. ": " .. c
+		if fire then callback(c) end
 	end
-
-	local function updateFromInput(input)
-		if sliderBg.AbsoluteSize.X <= 0 then return end
-		local pos = math.clamp((input.Position.X - sliderBg.AbsolutePosition.X) / sliderBg.AbsoluteSize.X, 0, 1)
-		local val = math.floor(min + (max - min) * pos + 0.5)
-		setSliderValue(val, true)
+	local function updateInp(input)
+		if bg.AbsoluteSize.X <= 0 then return end
+		local p = math.clamp((input.Position.X - bg.AbsolutePosition.X) / bg.AbsoluteSize.X, 0, 1)
+		setVal(math.floor(min + (max - min) * p + 0.5), true)
 	end
-
-	sliderBg.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 then
-			draggingThis = true
-			isDraggingSlider = true
-			updateFromInput(input)
-		end
-	end)
-
-	thumb.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 then
-			draggingThis = true
-			isDraggingSlider = true
-			updateFromInput(input)
-		end
-	end)
-
-	UserInputService.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 and draggingThis then
-			draggingThis = false
-			isDraggingSlider = false
-		end
-	end)
-
-	UserInputService.InputChanged:Connect(function(input)
-		if draggingThis and input.UserInputType == Enum.UserInputType.MouseMovement then
-			updateFromInput(input)
-		end
-	end)
-
-	return {
-		setValue = function(v)
-			setSliderValue(v, false)
-		end
-	}
+	bg.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then draggingThis = true; isDraggingSlider = true; updateInp(i) end end)
+	thumb.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then draggingThis = true; isDraggingSlider = true; updateInp(i) end end)
+	UserInputService.InputEnded:Connect(function(i) if (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) and draggingThis then draggingThis = false; isDraggingSlider = false end end)
+	UserInputService.InputChanged:Connect(function(i) if draggingThis and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then updateInp(i) end end)
+	return { setValue = function(v) setVal(v, false) end }
 end
 
--- Заполнение вкладки Визуал
+-- Визуал
 createToggle(visualTab, "ESP", "Хитбокс (ESP)", 4)
 createToggle(visualTab, "Chams", "Свечение (Chams)", 42)
 createToggle(visualTab, "AdminCheck", "Админ чек (MOD)", 80)
@@ -540,226 +757,181 @@ createToggle(visualTab, "Tracers", "Трейсеры", 118)
 createToggle(visualTab, "Names", "Никнеймы", 156)
 createToggle(visualTab, "Distance", "Дистанция", 194)
 createToggle(visualTab, "MobESP", "ВХ на Ботов", 232)
+createToggle(visualTab, "BotSpawnNotify", "Уведомления о спавне", 270)
+createToggle(visualTab, "LongKillMeme", "Мем за дальний килл", 308)
 
--- Палитра цветов ВХ и Свечения
+local memeDistSlider = createSlider(visualTab, "Дистанция мема (м)", 346, 50, 800, worldESPConfig.MemeKillDistance, function(v)
+	worldESPConfig.MemeKillDistance = v
+end)
+
+local showBotsBtn = Instance.new("TextButton")
+showBotsBtn.Size = UDim2.new(1, 0, 0, 32); showBotsBtn.Position = UDim2.new(0, 0, 0, 400)
+showBotsBtn.BackgroundColor3 = Color3.fromRGB(38, 44, 62); showBotsBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+showBotsBtn.Font = Enum.Font.GothamBold; showBotsBtn.TextSize = 11; showBotsBtn.Text = "Фильтр показа ботов ▾"
+Instance.new("UICorner", showBotsBtn).CornerRadius = UDim.new(0, 8); showBotsBtn.Parent = visualTab
+
+local notifyBotsBtn = Instance.new("TextButton")
+notifyBotsBtn.Size = UDim2.new(1, 0, 0, 32); notifyBotsBtn.Position = UDim2.new(0, 0, 0, 438)
+notifyBotsBtn.BackgroundColor3 = Color3.fromRGB(38, 44, 62); notifyBotsBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+notifyBotsBtn.Font = Enum.Font.GothamBold; notifyBotsBtn.TextSize = 11; notifyBotsBtn.Text = "Уведомлять о ботах ▾"
+Instance.new("UICorner", notifyBotsBtn).CornerRadius = UDim.new(0, 8); notifyBotsBtn.Parent = visualTab
+
+local function buildFilterItems(knownMap, filterTbl, defaultVal)
+	local t = {}
+	for name in pairs(knownMap) do
+		local act = filterTbl[name]
+		if act == nil then act = defaultVal end
+		table.insert(t, { id = name, label = name, active = act })
+	end
+	table.sort(t, function(a, b) return a.label < b.label end)
+	return t
+end
+
+showBotsBtn.MouseButton1Click:Connect(function()
+	toggleDropdownUnderButton(showBotsBtn, visualTab, "Показ ботов (сервер)", buildFilterItems(knownBotTypes, botShowFilter, botNotifyConfig.ShowAllByDefault), function(item)
+		botShowFilter[item.id] = not item.active
+	end, true)
+end)
+
+notifyBotsBtn.MouseButton1Click:Connect(function()
+	toggleDropdownUnderButton(notifyBotsBtn, visualTab, "Уведомления о ботах", buildFilterItems(knownBotTypes, botNotifyFilter, botNotifyConfig.NotifyAllByDefault), function(item)
+		botNotifyFilter[item.id] = not item.active
+	end, true)
+end)
+
+local colorTargets = {
+	{ key = "PlayerColorIndex", label = "Игроки" },
+	{ key = "BotColorIndex", label = "Боты" },
+	{ key = "LootColorIndex", label = "Лут / AI-2" },
+	{ key = "WeaponColorIndex", label = "Оружие" },
+	{ key = "CorpseColorIndex", label = "Трупы" },
+	{ key = "ContainerColorIndex", label = "Контейнеры" },
+	{ key = "VendingColorIndex", label = "Автоматы" }
+}
+local selectedColorTarget = 1
+
 local paletteCard = Instance.new("Frame")
-paletteCard.Size = UDim2.new(1, 0, 0, 102)
-paletteCard.Position = UDim2.new(0, 0, 0, 270)
-paletteCard.BackgroundColor3 = Color3.fromRGB(30, 32, 41)
-paletteCard.BorderSizePixel = 0
-paletteCard.Parent = visualTab
+paletteCard.Size = UDim2.new(1, 0, 0, 134); paletteCard.Position = UDim2.new(0, 0, 0, 476)
+paletteCard.BackgroundColor3 = Color3.fromRGB(30, 32, 41); paletteCard.Parent = visualTab
+Instance.new("UICorner", paletteCard).CornerRadius = UDim.new(0, 8)
+local paletteStroke = Instance.new("UIStroke"); paletteStroke.Thickness = 1.4; paletteStroke.Parent = paletteCard
 
-local paletteCorner = Instance.new("UICorner")
-paletteCorner.CornerRadius = UDim.new(0, 8)
-paletteCorner.Parent = paletteCard
-
-local paletteStroke = Instance.new("UIStroke")
-paletteStroke.Color = getESPColor()
-paletteStroke.Thickness = 1.4
-paletteStroke.Parent = paletteCard
-
-local paletteTitle = Instance.new("TextLabel")
-paletteTitle.Size = UDim2.new(1, -16, 0, 20)
-paletteTitle.Position = UDim2.new(0, 8, 0, 4)
-paletteTitle.BackgroundTransparency = 1
-paletteTitle.Text = "Цвет свечения и ВХ: " .. (paletteColors[settings.ESPColorIndex] and paletteColors[settings.ESPColorIndex].name or "Красный")
-paletteTitle.TextColor3 = Color3.fromRGB(225, 230, 242)
-paletteTitle.Font = Enum.Font.GothamBold
-paletteTitle.TextSize = 11
-paletteTitle.TextXAlignment = Enum.TextXAlignment.Left
-paletteTitle.Parent = paletteCard
+local colorTargetBtn = Instance.new("TextButton")
+colorTargetBtn.Size = UDim2.new(1, -16, 0, 22); colorTargetBtn.Position = UDim2.new(0, 8, 0, 6)
+colorTargetBtn.BackgroundColor3 = Color3.fromRGB(40, 44, 58); colorTargetBtn.TextColor3 = Color3.fromRGB(235, 240, 250)
+colorTargetBtn.Font = Enum.Font.GothamBold; colorTargetBtn.TextSize = 11
+Instance.new("UICorner", colorTargetBtn).CornerRadius = UDim.new(0, 6); colorTargetBtn.Parent = paletteCard
 
 local swatchButtons = {}
-
 local function refreshPaletteUI()
-	local entry = paletteColors[settings.ESPColorIndex] or paletteColors[1]
-	paletteTitle.Text = "Цвет свечения и ВХ: " .. entry.name
-	paletteStroke.Color = getESPColor()
-	for idx, swBtn in ipairs(swatchButtons) do
-		local swStroke = swBtn:FindFirstChildOfClass("UIStroke")
-		if swStroke then
-			if idx == settings.ESPColorIndex then
-				swStroke.Color = Color3.fromRGB(255, 255, 255)
-				swStroke.Thickness = 2.2
-			else
-				swStroke.Color = Color3.fromRGB(20, 22, 28)
-				swStroke.Thickness = 1
-			end
+	local t = colorTargets[selectedColorTarget]
+	local idxColor = settings[t.key] or 1
+	local entry = paletteColors[idxColor] or paletteColors[1]
+	colorTargetBtn.Text = "Цвет [" .. t.label .. "]: " .. entry.name .. " ▾"
+	paletteStroke.Color = getPaletteColor(idxColor)
+	for i, sw in ipairs(swatchButtons) do
+		local st = sw:FindFirstChildOfClass("UIStroke")
+		if st then
+			st.Color = (i == idxColor) and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(20, 22, 28)
+			st.Thickness = (i == idxColor) and 2.2 or 1
 		end
 	end
 end
 
-local cols = 6
-local gap = 6
-local padX = 8
-local topPad = 28
+colorTargetBtn.MouseButton1Click:Connect(function()
+	local items = {}
+	for i, t in ipairs(colorTargets) do table.insert(items, { id = i, label = t.label, active = (i == selectedColorTarget) }) end
+	toggleDropdownUnderButton(colorTargetBtn, visualTab, "Категория цвета", items, function(item)
+		selectedColorTarget = item.id; refreshPaletteUI()
+	end, false)
+end)
 
-for idx, item in ipairs(paletteColors) do
-	local col = (idx - 1) % cols
-	local row = math.floor((idx - 1) / cols)
-
-	local swBtn = Instance.new("TextButton")
-	swBtn.Size = UDim2.new(0, 44, 0, 28)
-	swBtn.Position = UDim2.new(0, padX + col * (44 + gap), 0, topPad + row * (28 + gap))
-	swBtn.Text = ""
-	swBtn.BackgroundColor3 = item.color
-	swBtn.BorderSizePixel = 0
-	local swCorner = Instance.new("UICorner")
-	swCorner.CornerRadius = UDim.new(0, 6)
-	swCorner.Parent = swBtn
-
-	local swStroke = Instance.new("UIStroke")
-	swStroke.Thickness = 1
-	swStroke.Color = Color3.fromRGB(20, 22, 28)
-	swStroke.Parent = swBtn
-
-	swBtn.Parent = paletteCard
-	swatchButtons[idx] = swBtn
-
-	swBtn.MouseButton1Click:Connect(function()
-		settings.ESPColorIndex = idx
-		refreshPaletteUI()
-	end)
+for i, item in ipairs(paletteColors) do
+	local col = (i - 1) % 6; local row = math.floor((i - 1) / 6)
+	local sw = Instance.new("TextButton")
+	sw.Size = UDim2.new(0, 44, 0, 28); sw.Position = UDim2.new(0, 8 + col * 52, 0, 34 + row * 34)
+	sw.Text = ""; sw.BackgroundColor3 = item.color; Instance.new("UICorner", sw).CornerRadius = UDim.new(0, 6)
+	local st = Instance.new("UIStroke"); st.Thickness = 1; st.Color = Color3.fromRGB(20, 22, 28); st.Parent = sw
+	sw.Parent = paletteCard; swatchButtons[i] = sw
+	sw.MouseButton1Click:Connect(function() settings[colorTargets[selectedColorTarget].key] = i; refreshPaletteUI() end)
 end
+refreshPaletteUI()
 
-local shiftSlider = createSlider(visualTab, "Сдвиг оттенка", 378, 0, 360, settings.ESPColorShift, function(v)
-	settings.ESPColorShift = v
-	paletteStroke.Color = getESPColor()
+local shiftSlider = createSlider(visualTab, "Сдвиг оттенка", 618, 0, 360, settings.ESPColorShift, function(v)
+	settings.ESPColorShift = v; refreshPaletteUI()
 end)
 
--- Заполнение вкладки Аимбот
-createToggle(aimTab, "AimBot", "Аимбот (ПКМ)", 4)
-createToggle(aimTab, "DrawFOV", "Показывать FOV", 42)
+-- Лут
+createToggle(lootTab, "LootESP", "Лут (AI-2 / Маг)", 4)
+createToggle(lootTab, "WeaponESP", "Оружие", 42)
+createToggle(lootTab, "CorpseESP", "Трупы (боты 2с)", 80)
+createToggle(lootTab, "ContainerESP", "Контейнеры (2с)", 118)
+createToggle(lootTab, "VendingESP", "Автоматы (Вода/Еда)", 156)
 
-local fovSlider = createSlider(aimTab, "Радиус FOV", 80, 10, 500, aimOptions.FOV, function(v)
-	aimOptions.FOV = v
+local showBoxesBtn = Instance.new("TextButton")
+showBoxesBtn.Size = UDim2.new(1, 0, 0, 32); showBoxesBtn.Position = UDim2.new(0, 0, 0, 194)
+showBoxesBtn.BackgroundColor3 = Color3.fromRGB(38, 44, 62); showBoxesBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+showBoxesBtn.Font = Enum.Font.GothamBold; showBoxesBtn.TextSize = 11; showBoxesBtn.Text = "Фильтр боксов (сервер) ▾"
+Instance.new("UICorner", showBoxesBtn).CornerRadius = UDim.new(0, 8); showBoxesBtn.Parent = lootTab
+showBoxesBtn.MouseButton1Click:Connect(function()
+	toggleDropdownUnderButton(showBoxesBtn, lootTab, "Какие боксы показывать", buildFilterItems(knownBoxTypes, boxShowFilter, boxShowAllByDefault), function(item)
+		boxShowFilter[item.id] = not item.active
+	end, true)
 end)
 
-local smoothSlider = createSlider(aimTab, "Плавность", 134, 1, 20, aimOptions.Smoothness, function(v)
-	aimOptions.Smoothness = v
-end)
+-- Аим
+createToggle(aimTab, "AimBot", "Аимбот (ПКМ / Кнопка)", 4)
+createToggle(aimTab, "BotAim", "Аим по AI Ботам", 42)
+createToggle(aimTab, "DrawFOV", "Показывать FOV", 80)
+local fovSlider = createSlider(aimTab, "Радиус FOV", 118, 10, 500, aimOptions.FOV, function(v) aimOptions.FOV = v end)
+local smoothSlider = createSlider(aimTab, "Плавность", 172, 1, 20, aimOptions.Smoothness, function(v) aimOptions.Smoothness = v end)
 
 local partBtn = Instance.new("TextButton")
-partBtn.Size = UDim2.new(1, 0, 0, 32)
-partBtn.Position = UDim2.new(0, 0, 0, 188)
-partBtn.Text = "Цель: " .. aimOptions.TargetPartsList[aimOptions.PartIndex]
-partBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-partBtn.BackgroundColor3 = Color3.fromRGB(36, 40, 52)
-partBtn.Font = Enum.Font.GothamBold
-partBtn.TextSize = 11
-partBtn.BorderSizePixel = 0
-local pCorner = Instance.new("UICorner")
-pCorner.CornerRadius = UDim.new(0, 8)
-pCorner.Parent = partBtn
-partBtn.Parent = aimTab
-
+partBtn.Size = UDim2.new(1, 0, 0, 32); partBtn.Position = UDim2.new(0, 0, 0, 226)
+partBtn.Text = "Цель: " .. aimOptions.TargetPartsList[aimOptions.PartIndex] .. " ▾"
+partBtn.TextColor3 = Color3.fromRGB(255, 255, 255); partBtn.BackgroundColor3 = Color3.fromRGB(36, 40, 52)
+partBtn.Font = Enum.Font.GothamBold; partBtn.TextSize = 11; Instance.new("UICorner", partBtn).CornerRadius = UDim.new(0, 8); partBtn.Parent = aimTab
 partBtn.MouseButton1Click:Connect(function()
-	aimOptions.PartIndex = aimOptions.PartIndex + 1
-	if aimOptions.PartIndex > #aimOptions.TargetPartsList then
-		aimOptions.PartIndex = 1
-	end
-	partBtn.Text = "Цель: " .. aimOptions.TargetPartsList[aimOptions.PartIndex]
+	local items = {}
+	for i, lbl in ipairs(aimOptions.TargetPartsList) do table.insert(items, { id = i, label = lbl, active = (i == aimOptions.PartIndex) }) end
+	toggleDropdownUnderButton(partBtn, aimTab, "Часть тела", items, function(item)
+		aimOptions.PartIndex = item.id; partBtn.Text = "Цель: " .. aimOptions.TargetPartsList[aimOptions.PartIndex] .. " ▾"
+	end, false)
 end)
 
--- Заполнение вкладки Мир (с возвратом исходного состояния при выключении)
+-- Мир
 createToggle(worldTab, "NoFog", "Без тумана", 4, applyNoFog)
 createToggle(worldTab, "FullBright", "Фулл Брайт", 42, applyFullBright)
 
--- Заполнение вкладки Музыка
-local soundInputLabel = Instance.new("TextLabel")
-soundInputLabel.Size = UDim2.new(1, 0, 0, 18)
-soundInputLabel.Position = UDim2.new(0, 0, 0, 4)
-soundInputLabel.BackgroundTransparency = 1
-soundInputLabel.Text = "Введите Sound ID:"
-soundInputLabel.TextColor3 = Color3.fromRGB(215, 220, 235)
-soundInputLabel.Font = Enum.Font.GothamBold
-soundInputLabel.TextSize = 11
-soundInputLabel.TextXAlignment = Enum.TextXAlignment.Left
-soundInputLabel.Parent = musicTab
-
+-- Музыка
 local soundBox = Instance.new("TextBox")
-soundBox.Size = UDim2.new(1, 0, 0, 32)
-soundBox.Position = UDim2.new(0, 0, 0, 24)
-soundBox.PlaceholderText = "Пример: 1837879082"
-soundBox.Text = ""
-soundBox.TextColor3 = Color3.fromRGB(255, 255, 255)
-soundBox.PlaceholderColor3 = Color3.fromRGB(130, 138, 158)
-soundBox.BackgroundColor3 = Color3.fromRGB(34, 37, 46)
-soundBox.Font = Enum.Font.Gotham
-soundBox.TextSize = 12
-soundBox.BorderSizePixel = 0
-local boxCorner = Instance.new("UICorner")
-boxCorner.CornerRadius = UDim.new(0, 8)
-boxCorner.Parent = soundBox
-soundBox.Parent = musicTab
+soundBox.Size = UDim2.new(1, 0, 0, 32); soundBox.Position = UDim2.new(0, 0, 0, 12)
+soundBox.PlaceholderText = "Sound ID (например: 1837879082)"; soundBox.Text = ""
+soundBox.BackgroundColor3 = Color3.fromRGB(34, 37, 46); soundBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+Instance.new("UICorner", soundBox).CornerRadius = UDim.new(0, 8); soundBox.Parent = musicTab
 
 local playBtn = Instance.new("TextButton")
-playBtn.Size = UDim2.new(1, 0, 0, 32)
-playBtn.Position = UDim2.new(0, 0, 0, 64)
-playBtn.Text = "Играть / Пауза"
-playBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-playBtn.BackgroundColor3 = Color3.fromRGB(52, 58, 76)
-playBtn.Font = Enum.Font.GothamBold
-playBtn.TextSize = 12
-playBtn.BorderSizePixel = 0
-local playCorner = Instance.new("UICorner")
-playCorner.CornerRadius = UDim.new(0, 8)
-playCorner.Parent = playBtn
-playBtn.Parent = musicTab
-
+playBtn.Size = UDim2.new(1, 0, 0, 32); playBtn.Position = UDim2.new(0, 0, 0, 52)
+playBtn.Text = "Играть / Пауза"; playBtn.BackgroundColor3 = Color3.fromRGB(52, 58, 76); playBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+Instance.new("UICorner", playBtn).CornerRadius = UDim.new(0, 8); playBtn.Parent = musicTab
 playBtn.MouseButton1Click:Connect(function()
-	local soundId = tonumber(soundBox.Text)
-	if soundId then
-		if boomboxSound.SoundId ~= "rbxassetid://" .. soundId then
-			boomboxSound.SoundId = "rbxassetid://" .. soundId
-			boomboxSound:Play()
-			settings.MusicPlaying = true
-			playBtn.BackgroundColor3 = Color3.fromRGB(36, 158, 92)
-		else
-			if boomboxSound.IsPlaying then
-				boomboxSound:Pause()
-				settings.MusicPlaying = false
-				playBtn.BackgroundColor3 = Color3.fromRGB(52, 58, 76)
-			else
-				boomboxSound:Play()
-				settings.MusicPlaying = true
-				playBtn.BackgroundColor3 = Color3.fromRGB(36, 158, 92)
-			end
-		end
-	end
+	local id = tonumber(soundBox.Text); if not id then return end
+	if boomboxSound.SoundId ~= "rbxassetid://" .. id then boomboxSound.SoundId = "rbxassetid://" .. id; boomboxSound:Play()
+	elseif boomboxSound.IsPlaying then boomboxSound:Pause() else boomboxSound:Play() end
 end)
 
-local volumeSlider = createSlider(musicTab, "Громкость", 104, 0, 10, settings.MusicVolume, function(v)
-	settings.MusicVolume = v
-	boomboxSound.Volume = v / 10
-end)
-
+local volumeSlider = createSlider(musicTab, "Громкость", 92, 0, 10, settings.MusicVolume, function(v) settings.MusicVolume = v; boomboxSound.Volume = v / 10 end)
 local loopBtn = Instance.new("TextButton")
-loopBtn.Size = UDim2.new(1, 0, 0, 32)
-loopBtn.Position = UDim2.new(0, 0, 0, 160)
-loopBtn.Text = "Повтор: ВКЛ"
-loopBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-loopBtn.BackgroundColor3 = Color3.fromRGB(36, 158, 92)
-loopBtn.Font = Enum.Font.GothamBold
-loopBtn.TextSize = 12
-loopBtn.BorderSizePixel = 0
-local loopCorner = Instance.new("UICorner")
-loopCorner.CornerRadius = UDim.new(0, 8)
-loopCorner.Parent = loopBtn
-loopBtn.Parent = musicTab
-
-local function refreshLoopBtn()
+loopBtn.Size = UDim2.new(1, 0, 0, 32); loopBtn.Position = UDim2.new(0, 0, 0, 148)
+loopBtn.Text = "Повтор: ВКЛ"; loopBtn.BackgroundColor3 = Color3.fromRGB(36, 158, 92); loopBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+Instance.new("UICorner", loopBtn).CornerRadius = UDim.new(0, 8); loopBtn.Parent = musicTab
+loopBtn.MouseButton1Click:Connect(function()
+	settings.MusicLooped = not settings.MusicLooped; boomboxSound.Looped = settings.MusicLooped
 	loopBtn.Text = "Повтор: " .. (settings.MusicLooped and "ВКЛ" or "ВЫКЛ")
 	loopBtn.BackgroundColor3 = settings.MusicLooped and Color3.fromRGB(36, 158, 92) or Color3.fromRGB(168, 48, 56)
-end
-
-loopBtn.MouseButton1Click:Connect(function()
-	settings.MusicLooped = not settings.MusicLooped
-	boomboxSound.Looped = settings.MusicLooped
-	refreshLoopBtn()
 end)
 
--- Конфиг (выбор слота, сохранение, загрузка, AutoExec) + Quit
+-- Конфиг
 local function getFileAPI()
 	local env = (typeof(getgenv) == "function" and getgenv()) or _G
 	local wf = (typeof(writefile) == "function" and writefile) or (env and typeof(env.writefile) == "function" and env.writefile)
@@ -768,1074 +940,504 @@ local function getFileAPI()
 	return wf, rf, iff
 end
 
-local function getCurrentConfigPath()
-	return "ProjectDelta_" .. configSlots[currentConfigIndex] .. ".json"
-end
+local cfgSlotBtn = Instance.new("TextButton")
+cfgSlotBtn.Size = UDim2.new(1, 0, 0, 32); cfgSlotBtn.Position = UDim2.new(0, 0, 0, 4)
+cfgSlotBtn.Text = "Слот: " .. configSlots[currentConfigIndex] .. " ▾"
+cfgSlotBtn.BackgroundColor3 = Color3.fromRGB(36, 40, 52); cfgSlotBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+cfgSlotBtn.Font = Enum.Font.GothamBold; cfgSlotBtn.TextSize = 12; Instance.new("UICorner", cfgSlotBtn).CornerRadius = UDim.new(0, 8); cfgSlotBtn.Parent = configTab
 
-local AUTOEXEC_CFG_PATH = "ProjectDelta_autoexec_cfg.json"
-local AUTOEXEC_SCRIPT_PATH = "autoexec/ProjectDelta_AutoExec.lua"
+local cfgStatus = Instance.new("TextLabel")
+cfgStatus.Size = UDim2.new(1, 0, 0, 20); cfgStatus.Position = UDim2.new(0, 0, 0, 40)
+cfgStatus.BackgroundTransparency = 1; cfgStatus.Text = "Статус: готово"; cfgStatus.TextColor3 = Color3.fromRGB(170, 180, 200)
+cfgStatus.Font = Enum.Font.Gotham; cfgStatus.TextSize = 11; cfgStatus.TextXAlignment = Enum.TextXAlignment.Left; cfgStatus.Parent = configTab
 
-local configSelectBtn = Instance.new("TextButton")
-configSelectBtn.Size = UDim2.new(1, 0, 0, 32)
-configSelectBtn.Position = UDim2.new(0, 0, 0, 4)
-configSelectBtn.Text = "Конфиг: " .. configSlots[currentConfigIndex]
-configSelectBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-configSelectBtn.BackgroundColor3 = Color3.fromRGB(36, 40, 52)
-configSelectBtn.Font = Enum.Font.GothamBold
-configSelectBtn.TextSize = 12
-configSelectBtn.BorderSizePixel = 0
-local csCorner = Instance.new("UICorner")
-csCorner.CornerRadius = UDim.new(0, 8)
-csCorner.Parent = configSelectBtn
-configSelectBtn.Parent = configTab
-
-local configStatusLabel = Instance.new("TextLabel")
-configStatusLabel.Size = UDim2.new(1, 0, 0, 20)
-configStatusLabel.Position = UDim2.new(0, 0, 0, 40)
-configStatusLabel.BackgroundTransparency = 1
-configStatusLabel.Text = "Статус: готово"
-configStatusLabel.TextColor3 = Color3.fromRGB(170, 180, 200)
-configStatusLabel.Font = Enum.Font.Gotham
-configStatusLabel.TextSize = 11
-configStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
-configStatusLabel.Parent = configTab
-
-configSelectBtn.MouseButton1Click:Connect(function()
-	currentConfigIndex = currentConfigIndex + 1
-	if currentConfigIndex > #configSlots then
-		currentConfigIndex = 1
-	end
-	configSelectBtn.Text = "Конфиг: " .. configSlots[currentConfigIndex]
-	configStatusLabel.Text = "Статус: выбран " .. configSlots[currentConfigIndex]
+cfgSlotBtn.MouseButton1Click:Connect(function()
+	local items = {}
+	for i, s in ipairs(configSlots) do table.insert(items, { id = i, label = s, active = (i == currentConfigIndex) }) end
+	toggleDropdownUnderButton(cfgSlotBtn, configTab, "Выбор слота КФГ", items, function(item)
+		currentConfigIndex = item.id; cfgSlotBtn.Text = "Слот: " .. configSlots[currentConfigIndex] .. " ▾"
+	end, false)
 end)
 
-local bindKeysOrder = {"ESP", "Chams", "AdminCheck", "Tracers", "Names", "Distance", "AimBot", "MobESP", "Menu"}
+local bindOrder = { "ESP", "Chams", "AdminCheck", "Tracers", "Names", "Distance", "AimBot", "MobESP", "Menu" }
 
-local function buildConfigPayload()
-	local serializedBinds = {}
-	for _, k in ipairs(bindKeysOrder) do
-		local key = binds[k]
-		serializedBinds[k] = (typeof(key) == "EnumItem") and key.Name or "NONE"
-	end
+local function buildFullPayload()
+	local serBinds = {}
+	for _, k in ipairs(bindOrder) do serBinds[k] = binds[k] and binds[k].Name or "NONE" end
 	return {
 		slot = configSlots[currentConfigIndex],
-		settings = {
-			ESP = settings.ESP,
-			Chams = settings.Chams,
-			AdminCheck = settings.AdminCheck,
-			Tracers = settings.Tracers,
-			Names = settings.Names,
-			Distance = settings.Distance,
-			AimBot = settings.AimBot,
-			DrawFOV = settings.DrawFOV,
-			NoFog = settings.NoFog,
-			FullBright = settings.FullBright,
-			MusicLooped = settings.MusicLooped,
-			MusicVolume = settings.MusicVolume,
-			MobESP = settings.MobESP,
-			ESPColorIndex = settings.ESPColorIndex,
-			ESPColorShift = settings.ESPColorShift,
-			MenuScale = settings.MenuScale,
-			AutoLoadConfig = settings.AutoLoadConfig
-		},
-		aimOptions = {
-			FOV = aimOptions.FOV,
-			Smoothness = aimOptions.Smoothness,
-			PartIndex = aimOptions.PartIndex
-		},
-		binds = serializedBinds
+		settings = table.clone(settings),
+		aimOptions = { FOV = aimOptions.FOV, Smoothness = aimOptions.Smoothness, PartIndex = aimOptions.PartIndex },
+		memeKillDistance = worldESPConfig.MemeKillDistance,
+		binds = serBinds,
+		botShowFilter = table.clone(botShowFilter),
+		botNotifyFilter = table.clone(botNotifyFilter),
+		boxShowFilter = table.clone(boxShowFilter),
+		musicId = soundBox.Text
 	}
 end
 
-local autoLoadBtn = Instance.new("TextButton")
-autoLoadBtn.Size = UDim2.new(1, 0, 0, 32)
-autoLoadBtn.Position = UDim2.new(0, 0, 0, 64)
-autoLoadBtn.Text = "Автозагрузка КФГ: ВЫКЛ"
-autoLoadBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-autoLoadBtn.BackgroundColor3 = Color3.fromRGB(168, 48, 56)
-autoLoadBtn.Font = Enum.Font.GothamBold
-autoLoadBtn.TextSize = 12
-autoLoadBtn.BorderSizePixel = 0
-local alCorner = Instance.new("UICorner")
-alCorner.CornerRadius = UDim.new(0, 8)
-alCorner.Parent = autoLoadBtn
-autoLoadBtn.Parent = configTab
-
-local function refreshAutoLoadBtn()
-	autoLoadBtn.Text = "Автозагрузка КФГ: " .. (settings.AutoLoadConfig and "ВКЛ" or "ВЫКЛ")
-	autoLoadBtn.BackgroundColor3 = settings.AutoLoadConfig and Color3.fromRGB(36, 158, 92) or Color3.fromRGB(168, 48, 56)
-end
-
-local menuBindBtn
-
-local function refreshMenuBindText()
-	if menuBindBtn then
-		menuBindBtn.Text = "Скрыть меню: " .. (binds.Menu and binds.Menu.Name or "[НЕТ]")
-	end
-end
-
-local function applyConfigPayload(data)
+local function applyFullPayload(data)
 	if type(data) ~= "table" then return end
-
-	if type(data.slot) == "string" then
-		for idx, slotName in ipairs(configSlots) do
-			if slotName == data.slot then
-				currentConfigIndex = idx
-				configSelectBtn.Text = "Конфиг: " .. slotName
-				break
-			end
-		end
-	end
-
-	if type(data.settings) == "table" then
-		for k, v in pairs(data.settings) do
-			if settings[k] ~= nil then
-				settings[k] = v
-			end
-		end
-	end
-
+	if type(data.settings) == "table" then for k, v in pairs(data.settings) do if settings[k] ~= nil then settings[k] = v end end end
 	if type(data.aimOptions) == "table" then
-		if type(data.aimOptions.FOV) == "number" then
-			aimOptions.FOV = math.clamp(data.aimOptions.FOV, 10, 500)
-		end
-		if type(data.aimOptions.Smoothness) == "number" then
-			aimOptions.Smoothness = math.clamp(data.aimOptions.Smoothness, 1, 20)
-		end
-		if type(data.aimOptions.PartIndex) == "number" then
-			aimOptions.PartIndex = math.clamp(data.aimOptions.PartIndex, 1, #aimOptions.TargetPartsList)
-		end
+		aimOptions.FOV = math.clamp(tonumber(data.aimOptions.FOV) or aimOptions.FOV, 10, 500)
+		aimOptions.Smoothness = math.clamp(tonumber(data.aimOptions.Smoothness) or aimOptions.Smoothness, 1, 20)
+		aimOptions.PartIndex = math.clamp(tonumber(data.aimOptions.PartIndex) or aimOptions.PartIndex, 1, #aimOptions.TargetPartsList)
 	end
-
+	if tonumber(data.memeKillDistance) then
+		worldESPConfig.MemeKillDistance = math.clamp(tonumber(data.memeKillDistance), 50, 800)
+	end
 	if type(data.binds) == "table" then
-		for _, k in ipairs(bindKeysOrder) do
-			local keyName = data.binds[k]
-			if keyName == nil or keyName == false or keyName == "NONE" or keyName == "" then
-				binds[k] = nil
-			elseif type(keyName) == "string" and Enum.KeyCode[keyName] then
-				binds[k] = Enum.KeyCode[keyName]
-			end
+		for _, k in ipairs(bindOrder) do
+			local kn = data.binds[k]
+			binds[k] = (kn and kn ~= "NONE" and Enum.KeyCode[kn]) or nil
 		end
 	end
-
+	if type(data.botShowFilter) == "table" then botShowFilter = table.clone(data.botShowFilter) end
+	if type(data.botNotifyFilter) == "table" then botNotifyFilter = table.clone(data.botNotifyFilter) end
+	if type(data.boxShowFilter) == "table" then boxShowFilter = table.clone(data.boxShowFilter) end
+	if type(data.musicId) == "string" then soundBox.Text = data.musicId end
 	settings.MenuScale = math.clamp(tonumber(settings.MenuScale) or 1.0, 0.65, 1.45)
 	uiScale.Scale = settings.MenuScale
-
-	for name, item in pairs(buttons) do
-		refreshToggleVisual(name)
-		refreshBindText(name)
-		if item.onChange then
-			item.onChange(settings[name])
-		end
+	for name, it in pairs(buttons) do
+		refreshToggleVisual(name); refreshBindText(name)
+		if it.onChange then it.onChange(settings[name]) end
 	end
-
-	refreshMenuBindText()
-	refreshAutoLoadBtn()
-	boomboxSound.Volume = settings.MusicVolume / 10
-	boomboxSound.Looped = settings.MusicLooped
-	refreshLoopBtn()
+	boomboxSound.Volume = settings.MusicVolume / 10; boomboxSound.Looped = settings.MusicLooped
+	volumeSlider.setValue(settings.MusicVolume); fovSlider.setValue(aimOptions.FOV); smoothSlider.setValue(aimOptions.Smoothness); shiftSlider.setValue(settings.ESPColorShift); memeDistSlider.setValue(worldESPConfig.MemeKillDistance)
+	partBtn.Text = "Цель: " .. aimOptions.TargetPartsList[aimOptions.PartIndex] .. " ▾"
 	refreshPaletteUI()
-
-	partBtn.Text = "Цель: " .. aimOptions.TargetPartsList[aimOptions.PartIndex]
-	if fovSlider then fovSlider.setValue(aimOptions.FOV) end
-	if smoothSlider then smoothSlider.setValue(aimOptions.Smoothness) end
-	if volumeSlider then volumeSlider.setValue(settings.MusicVolume) end
-	if shiftSlider then shiftSlider.setValue(settings.ESPColorShift) end
 end
 
-local function writeJSONToPath(path, encoded)
+local function writeCfg(path, encoded)
 	memoryConfigStore[path] = encoded
 	local wf = getFileAPI()
-	if wf then
-		local ok = pcall(function()
-			wf(path, encoded)
-		end)
-		if ok then
-			return true
-		end
-	end
-	return false
+	if wf then pcall(function() wf(path, encoded) end) end
 end
 
-local function readJSONFromPath(path)
-	local raw = nil
+local function readCfg(path)
 	local _, rf, iff = getFileAPI()
-	if rf then
-		local canRead = true
-		if iff then
-			local okExists, exists = pcall(function()
-				return iff(path)
-			end)
-			canRead = (okExists and exists == true)
-		end
-		if canRead then
-			pcall(function()
-				raw = rf(path)
-			end)
-		end
+	if rf and (not iff or iff(path)) then
+		local ok, res = pcall(function() return rf(path) end)
+		if ok and type(res) == "string" and res ~= "" then return res end
 	end
-	if type(raw) ~= "string" or raw == "" then
-		raw = memoryConfigStore[path]
-	end
-	return raw
+	return memoryConfigStore[path]
 end
 
-local function saveConfig()
-	local payload = buildConfigPayload()
-	local okEncode, encoded = pcall(function()
-		return HttpService:JSONEncode(payload)
-	end)
-	if not okEncode or type(encoded) ~= "string" then
-		configStatusLabel.Text = "Статус: ошибка кодирования JSON"
-		return
-	end
-
-	local slotName = configSlots[currentConfigIndex]
-	local wroteFile = writeJSONToPath(getCurrentConfigPath(), encoded)
-	if settings.AutoLoadConfig then
-		writeJSONToPath(AUTOEXEC_CFG_PATH, encoded)
-		memoryAutoExecStore = encoded
-	end
-
-	if wroteFile then
-		configStatusLabel.Text = "Статус: сохранено в файл (" .. slotName .. ")"
-	else
-		configStatusLabel.Text = "Статус: сохранено в сессию (" .. slotName .. ")"
-	end
+local function makeCfgBtn(text, y, color, fn)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(1, 0, 0, 32); b.Position = UDim2.new(0, 0, 0, y)
+	b.Text = text; b.BackgroundColor3 = color; b.TextColor3 = Color3.fromRGB(255, 255, 255)
+	b.Font = Enum.Font.GothamBold; b.TextSize = 12; Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8); b.Parent = configTab
+	b.MouseButton1Click:Connect(fn)
+	return b
 end
 
-local function loadConfig()
-	local slotName = configSlots[currentConfigIndex]
-	local raw = readJSONFromPath(getCurrentConfigPath())
-
-	if type(raw) ~= "string" or raw == "" then
-		configStatusLabel.Text = "Статус: конфиг " .. slotName .. " пуст"
-		return
-	end
-
-	local okDecode, decoded = pcall(function()
-		return HttpService:JSONDecode(raw)
-	end)
-	if not okDecode or type(decoded) ~= "table" then
-		configStatusLabel.Text = "Статус: ошибка чтения JSON"
-		return
-	end
-
-	applyConfigPayload(decoded)
-	configStatusLabel.Text = "Статус: загружен " .. slotName
-end
-
-local function saveAutoExec()
-	settings.AutoLoadConfig = true
-	refreshAutoLoadBtn()
-
-	local payload = buildConfigPayload()
-	local okEncode, encoded = pcall(function()
-		return HttpService:JSONEncode(payload)
-	end)
-	if not okEncode or type(encoded) ~= "string" then
-		configStatusLabel.Text = "Статус: ошибка кодирования AutoExec"
-		return
-	end
-
-	memoryAutoExecStore = encoded
-	local wroteCfg = writeJSONToPath(AUTOEXEC_CFG_PATH, encoded)
-	local wroteSlot = writeJSONToPath(getCurrentConfigPath(), encoded)
-
-	local wf = getFileAPI()
-	local wroteAutoExecScript = false
-	if wf then
-		local loaderSource = string.format([[
-task.spawn(function()
-	local raw = nil
-	if typeof(isfile) == "function" and typeof(readfile) == "function" and isfile(%q) then
-		raw = readfile(%q)
-	end
-	if raw and _G.ProjectDeltaApplyConfig then
-		_G.ProjectDeltaApplyConfig(raw)
-	end
+makeCfgBtn("Сохранить фулл КФГ", 64, Color3.fromRGB(56, 108, 224), function()
+	local ok, enc = pcall(function() return HttpService:JSONEncode(buildFullPayload()) end)
+	if not ok then cfgStatus.Text = "Ошибка JSON"; return end
+	writeCfg("ProjectDelta_" .. configSlots[currentConfigIndex] .. ".json", enc)
+	if settings.AutoLoadConfig then writeCfg(AUTOEXEC_CFG_PATH, enc) end
+	cfgStatus.Text = "Сохранено: " .. configSlots[currentConfigIndex]
 end)
-]], AUTOEXEC_CFG_PATH, AUTOEXEC_CFG_PATH)
-		wroteAutoExecScript = pcall(function()
-			wf(AUTOEXEC_SCRIPT_PATH, loaderSource)
-		end)
-	end
 
-	if wroteAutoExecScript or wroteCfg or wroteSlot then
-		configStatusLabel.Text = "Статус: AutoExec сохранён"
-	else
-		configStatusLabel.Text = "Статус: AutoExec сохранён в сессию"
-	end
-end
+makeCfgBtn("Загрузить фулл КФГ", 102, Color3.fromRGB(46, 52, 68), function()
+	local raw = readCfg("ProjectDelta_" .. configSlots[currentConfigIndex] .. ".json")
+	if not raw then cfgStatus.Text = "Слот пуст"; return end
+	local ok, dec = pcall(function() return HttpService:JSONDecode(raw) end)
+	if ok then applyFullPayload(dec); cfgStatus.Text = "Загружено: " .. configSlots[currentConfigIndex] end
+end)
 
-autoLoadBtn.MouseButton1Click:Connect(function()
+local autoExecBtn = makeCfgBtn("Автозагрузка: ВЫКЛ", 140, Color3.fromRGB(92, 68, 215), function()
 	settings.AutoLoadConfig = not settings.AutoLoadConfig
-	refreshAutoLoadBtn()
-	if settings.AutoLoadConfig then
-		saveConfig()
-		configStatusLabel.Text = "Статус: автозагрузка ВКЛ"
-	else
-		configStatusLabel.Text = "Статус: автозагрузка ВЫКЛ"
+	autoExecBtn.Text = "Автозагрузка: " .. (settings.AutoLoadConfig and "ВКЛ" or "ВЫКЛ")
+	local ok, enc = pcall(function() return HttpService:JSONEncode(buildFullPayload()) end)
+	if ok and settings.AutoLoadConfig then
+		writeCfg(AUTOEXEC_CFG_PATH, enc)
+		local wf = getFileAPI()
+		if wf then pcall(function() wf(AUTOEXEC_SCRIPT_PATH, string.format([[task.spawn(function() if typeof(isfile)=="function" and typeof(readfile)=="function" and isfile(%q) and _G.ProjectDeltaApplyConfig then _G.ProjectDeltaApplyConfig(readfile(%q)) end end)]], AUTOEXEC_CFG_PATH, AUTOEXEC_CFG_PATH)) end) end
 	end
 end)
 
-local saveCfgBtn = Instance.new("TextButton")
-saveCfgBtn.Size = UDim2.new(1, 0, 0, 32)
-saveCfgBtn.Position = UDim2.new(0, 0, 0, 102)
-saveCfgBtn.Text = "Сохранить конфиг"
-saveCfgBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-saveCfgBtn.BackgroundColor3 = Color3.fromRGB(56, 108, 224)
-saveCfgBtn.Font = Enum.Font.GothamBold
-saveCfgBtn.TextSize = 12
-saveCfgBtn.BorderSizePixel = 0
-local scCorner = Instance.new("UICorner")
-scCorner.CornerRadius = UDim.new(0, 8)
-scCorner.Parent = saveCfgBtn
-saveCfgBtn.Parent = configTab
-saveCfgBtn.MouseButton1Click:Connect(saveConfig)
+local quitBtn = makeCfgBtn("Quit", 182, Color3.fromRGB(185, 42, 52), function() end)
 
-local loadCfgBtn = Instance.new("TextButton")
-loadCfgBtn.Size = UDim2.new(1, 0, 0, 32)
-loadCfgBtn.Position = UDim2.new(0, 0, 0, 140)
-loadCfgBtn.Text = "Загрузить конфиг"
-loadCfgBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-loadCfgBtn.BackgroundColor3 = Color3.fromRGB(46, 52, 68)
-loadCfgBtn.Font = Enum.Font.GothamBold
-loadCfgBtn.TextSize = 12
-loadCfgBtn.BorderSizePixel = 0
-local lcCorner = Instance.new("UICorner")
-lcCorner.CornerRadius = UDim.new(0, 8)
-lcCorner.Parent = loadCfgBtn
-loadCfgBtn.Parent = configTab
-loadCfgBtn.MouseButton1Click:Connect(loadConfig)
+_G.ProjectDeltaApplyConfig = function(raw)
+	local ok, dec = pcall(function() return type(raw) == "string" and HttpService:JSONDecode(raw) or raw end)
+	if ok then applyFullPayload(dec) end
+end
 
-local autoExecBtn = Instance.new("TextButton")
-autoExecBtn.Size = UDim2.new(1, 0, 0, 32)
-autoExecBtn.Position = UDim2.new(0, 0, 0, 178)
-autoExecBtn.Text = "Сохранить в AutoExec"
-autoExecBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-autoExecBtn.BackgroundColor3 = Color3.fromRGB(92, 68, 215)
-autoExecBtn.Font = Enum.Font.GothamBold
-autoExecBtn.TextSize = 12
-autoExecBtn.BorderSizePixel = 0
-local aeCorner = Instance.new("UICorner")
-aeCorner.CornerRadius = UDim.new(0, 8)
-aeCorner.Parent = autoExecBtn
-autoExecBtn.Parent = configTab
-autoExecBtn.MouseButton1Click:Connect(saveAutoExec)
+if UserInputService.TouchEnabled then
+	frame.Size = UDim2.new(0, 320, 0, 410)
+	local mobMenuBtn = Instance.new("TextButton")
+	mobMenuBtn.Size = UDim2.new(0, 84, 0, 34); mobMenuBtn.Position = UDim2.new(0, 12, 0.5, -17)
+	mobMenuBtn.Text = "MENU"; mobMenuBtn.BackgroundColor3 = Color3.fromRGB(68, 118, 235); mobMenuBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	mobMenuBtn.Font = Enum.Font.GothamBold; mobMenuBtn.TextSize = 11; Instance.new("UICorner", mobMenuBtn).CornerRadius = UDim.new(0, 8); mobMenuBtn.Parent = screenGui
+	mobMenuBtn.MouseButton1Click:Connect(function() frame.Visible = not frame.Visible; closeDropdown() end)
 
-local quitBtn = Instance.new("TextButton")
-quitBtn.Size = UDim2.new(1, 0, 0, 34)
-quitBtn.Position = UDim2.new(0, 0, 0, 218)
-quitBtn.Text = "Quit"
-quitBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-quitBtn.BackgroundColor3 = Color3.fromRGB(185, 42, 52)
-quitBtn.Font = Enum.Font.GothamBold
-quitBtn.TextSize = 13
-quitBtn.BorderSizePixel = 0
-local qCorner = Instance.new("UICorner")
-qCorner.CornerRadius = UDim.new(0, 8)
-qCorner.Parent = quitBtn
-quitBtn.Parent = configTab
+	local mobAimBtn = Instance.new("TextButton")
+	mobAimBtn.Size = UDim2.new(0, 84, 0, 34); mobAimBtn.Position = UDim2.new(1, -96, 0.5, -17)
+	mobAimBtn.Text = "AIM"; mobAimBtn.BackgroundColor3 = Color3.fromRGB(168, 48, 56); mobAimBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	mobAimBtn.Font = Enum.Font.GothamBold; mobAimBtn.TextSize = 11; Instance.new("UICorner", mobAimBtn).CornerRadius = UDim.new(0, 8); mobAimBtn.Parent = screenGui
+	mobAimBtn.MouseButton1Click:Connect(function() isAiming = not isAiming; mobAimBtn.BackgroundColor3 = isAiming and Color3.fromRGB(36, 158, 92) or Color3.fromRGB(168, 48, 56) end)
+end
 
--- Ручка масштабирования меню за левый нижний угол
 local resizeHandle = Instance.new("TextButton")
-resizeHandle.Size = UDim2.new(0, 24, 0, 24)
-resizeHandle.Position = UDim2.new(0, 0, 1, -24)
-resizeHandle.Text = "↙"
-resizeHandle.TextColor3 = Color3.fromRGB(180, 192, 218)
-resizeHandle.BackgroundColor3 = Color3.fromRGB(34, 38, 50)
-resizeHandle.Font = Enum.Font.GothamBold
-resizeHandle.TextSize = 13
-resizeHandle.BorderSizePixel = 0
-local rhCorner = Instance.new("UICorner")
-rhCorner.CornerRadius = UDim.new(0, 8)
-rhCorner.Parent = resizeHandle
-local rhStroke = Instance.new("UIStroke")
-rhStroke.Color = Color3.fromRGB(72, 82, 108)
-rhStroke.Thickness = 1
-rhStroke.Parent = resizeHandle
-resizeHandle.Parent = frame
+resizeHandle.Size = UDim2.new(0, 24, 0, 24); resizeHandle.Position = UDim2.new(0, 0, 1, -24)
+resizeHandle.Text = "↙"; resizeHandle.BackgroundColor3 = Color3.fromRGB(34, 38, 50); resizeHandle.TextColor3 = Color3.fromRGB(180, 192, 218)
+Instance.new("UICorner", resizeHandle).CornerRadius = UDim.new(0, 8); resizeHandle.Parent = frame
 
-menuBindBtn = Instance.new("TextButton")
-menuBindBtn.Size = UDim2.new(1, -66, 0, 24)
-menuBindBtn.Position = UDim2.new(0, 28, 1, -26)
-menuBindBtn.Text = "Скрыть меню: " .. (binds.Menu and binds.Menu.Name or "[НЕТ]")
-menuBindBtn.BackgroundColor3 = Color3.fromRGB(30, 32, 40)
-menuBindBtn.TextColor3 = Color3.fromRGB(165, 174, 194)
-menuBindBtn.Font = Enum.Font.GothamBold
-menuBindBtn.TextSize = 11
-menuBindBtn.BorderSizePixel = 0
-local mbCorner = Instance.new("UICorner")
-mbCorner.CornerRadius = UDim.new(0, 7)
-mbCorner.Parent = menuBindBtn
-menuBindBtn.Parent = frame
-
-local clearMenuBindBtn = Instance.new("TextButton")
-clearMenuBindBtn.Size = UDim2.new(0, 28, 0, 24)
-clearMenuBindBtn.Position = UDim2.new(1, -34, 1, -26)
-clearMenuBindBtn.Text = "X"
-clearMenuBindBtn.BackgroundColor3 = Color3.fromRGB(44, 32, 36)
-clearMenuBindBtn.TextColor3 = Color3.fromRGB(255, 130, 135)
-clearMenuBindBtn.Font = Enum.Font.GothamBold
-clearMenuBindBtn.TextSize = 11
-clearMenuBindBtn.BorderSizePixel = 0
-local cmbCorner = Instance.new("UICorner")
-cmbCorner.CornerRadius = UDim.new(0, 7)
-cmbCorner.Parent = clearMenuBindBtn
-clearMenuBindBtn.Parent = frame
-
-clearMenuBindBtn.MouseButton1Click:Connect(function()
-	stopBinding()
-	binds.Menu = nil
-	refreshMenuBindText()
-end)
+local menuBindBtn = Instance.new("TextButton")
+menuBindBtn.Size = UDim2.new(1, -28, 0, 24); menuBindBtn.Position = UDim2.new(0, 28, 1, -26)
+menuBindBtn.Text = "Скрыть меню: " .. binds.Menu.Name; menuBindBtn.BackgroundColor3 = Color3.fromRGB(30, 32, 40); menuBindBtn.TextColor3 = Color3.fromRGB(165, 174, 194)
+Instance.new("UICorner", menuBindBtn).CornerRadius = UDim.new(0, 7); menuBindBtn.Parent = frame
 
 menuBindBtn.MouseButton1Click:Connect(function()
 	if isBinding then return end
-	isBinding = true
-	menuBindBtn.Text = "Нажмите кнопку (или Backspace)..."
-
+	isBinding = true; menuBindBtn.Text = "Нажмите кнопку..."
 	activeBindConnection = UserInputService.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.Keyboard then
-			if input.KeyCode == Enum.KeyCode.Backspace then
-				binds.Menu = nil
-			elseif input.KeyCode ~= Enum.KeyCode.Unknown then
-				binds.Menu = input.KeyCode
-			end
-			refreshMenuBindText()
+		if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode ~= Enum.KeyCode.Unknown then
+			binds.Menu = (input.KeyCode == Enum.KeyCode.Backspace) and nil or input.KeyCode
+			menuBindBtn.Text = "Скрыть меню: " .. (binds.Menu and binds.Menu.Name or "[НЕТ]")
 			stopBinding()
 		end
 	end)
 end)
 
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if gameProcessed or isBinding then return end
-	if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
-
-	if binds.Menu and input.KeyCode == binds.Menu then
-		frame.Visible = not frame.Visible
-		return
-	end
-
+UserInputService.InputBegan:Connect(function(input, gp)
+	if gp or isBinding or input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+	if binds.Menu and input.KeyCode == binds.Menu then frame.Visible = not frame.Visible; closeDropdown(); return end
 	for name, key in pairs(binds) do
-		if name ~= "Menu" and key ~= nil and input.KeyCode == key then
-			settings[name] = not settings[name]
-			refreshToggleVisual(name)
-			if buttons[name] and buttons[name].onChange then
-				buttons[name].onChange(settings[name])
-			end
+		if name ~= "Menu" and key and input.KeyCode == key then
+			settings[name] = not settings[name]; refreshToggleVisual(name)
+			if buttons[name] and buttons[name].onChange then buttons[name].onChange(settings[name]) end
 		end
 	end
 end)
+UserInputService.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton2 then isAiming = true end end)
+UserInputService.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton2 then isAiming = false end end)
 
-UserInputService.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton2 then
-		isAiming = true
+local resizeStartMouse, resizeStartScale = Vector2.zero, settings.MenuScale
+resizeHandle.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then isResizingMenu = true; resizeStartMouse = Vector2.new(i.Position.X, i.Position.Y); resizeStartScale = settings.MenuScale end end)
+local dragging, dragStart, startPos
+frame.InputBegan:Connect(function(i) if isDraggingSlider or isResizingMenu then return end; if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = true; dragStart = i.Position; startPos = frame.Position end end)
+UserInputService.InputEnded:Connect(function(i) if (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then isResizingMenu = false; dragging = false end end)
+UserInputService.InputChanged:Connect(function(i)
+	if i.UserInputType ~= Enum.UserInputType.MouseMovement and i.UserInputType ~= Enum.UserInputType.Touch then return end
+	if isResizingMenu then
+		local d = ((resizeStartMouse.X - i.Position.X) + (i.Position.Y - resizeStartMouse.Y)) * 0.0025
+		settings.MenuScale = math.floor(math.clamp(resizeStartScale + d, 0.65, 1.45) * 100 + 0.5) / 100
+		uiScale.Scale = settings.MenuScale; updateDropdownPosition(); return
+	end
+	if dragging and not isDraggingSlider then
+		local d = i.Position - dragStart
+		frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		updateDropdownPosition()
 	end
 end)
 
-UserInputService.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton2 then
-		isAiming = false
-	end
-end)
+local fovCircle = Instance.new("Frame"); fovCircle.AnchorPoint = Vector2.new(0.5, 0.5); fovCircle.BackgroundTransparency = 1; fovCircle.Visible = false; fovCircle.Parent = screenGui
+Instance.new("UICorner", fovCircle).CornerRadius = UDim.new(1, 0)
+local fovStroke = Instance.new("UIStroke"); fovStroke.Color = Color3.fromRGB(255, 255, 255); fovStroke.Thickness = 1.2; fovStroke.Parent = fovCircle
 
--- Масштабирование за левый нижний угол
-local resizeStartMouse = Vector2.zero
-local resizeStartScale = settings.MenuScale
+-- === КЭШ И ПАМЯТЬ БОКСОВ/ТРУПОВ ===
+local entityIndex = {}
+local catLists = { bots = {}, loot = {}, weapons = {}, corpses = {}, containers = {}, vending = {} }
+local dwellTimers = {}
+local hiddenPermanent = {}
+local lastFullScan = 0
 
-resizeHandle.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 then
-		isResizingMenu = true
-		resizeStartMouse = Vector2.new(input.Position.X, input.Position.Y)
-		resizeStartScale = settings.MenuScale
-	end
-end)
-
--- Перетаскивание окна меню без конфликта с ползунками и масштабированием
-local dragging, dragInput, dragStart, startPos
-frame.InputBegan:Connect(function(input)
-	if isDraggingSlider or isResizingMenu then return end
-	if input.UserInputType == Enum.UserInputType.MouseButton1 then
-		dragging = true
-		dragStart = input.Position
-		startPos = frame.Position
-		input.Changed:Connect(function()
-			if input.UserInputState == Enum.UserInputState.End then
-				dragging = false
-			end
-		end)
-	end
-end)
-
-frame.InputChanged:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseMovement then
-		dragInput = input
-	end
-end)
-
-UserInputService.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 then
-		isResizingMenu = false
-		dragging = false
-	end
-end)
-
-UserInputService.InputChanged:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseMovement then
-		if isResizingMenu then
-			local deltaX = resizeStartMouse.X - input.Position.X
-			local deltaY = input.Position.Y - resizeStartMouse.Y
-			local combinedDelta = (deltaX + deltaY) * 0.0025
-			local nextScale = math.clamp(resizeStartScale + combinedDelta, 0.65, 1.45)
-			settings.MenuScale = math.floor(nextScale * 100 + 0.5) / 100
-			uiScale.Scale = settings.MenuScale
-			return
-		end
-
-		if input == dragInput and dragging and not isDraggingSlider then
-			local delta = input.Position - dragStart
-			frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-		end
-	end
-end)
-
--- Глобальный хук для внешнего AutoExec-лаунчера
-_G.ProjectDeltaApplyConfig = function(rawOrTable)
-	local data = rawOrTable
-	if type(rawOrTable) == "string" then
-		local ok, decoded = pcall(function()
-			return HttpService:JSONDecode(rawOrTable)
-		end)
-		if ok then
-			data = decoded
-		end
-	end
-	if type(data) == "table" then
-		applyConfigPayload(data)
-		configStatusLabel.Text = "Статус: загружено через AutoExec"
-	end
-end
-
--- Автозагрузка конфига при старте, если включена в AutoExec / настройках
-task.defer(function()
-	local autoRaw = readJSONFromPath(AUTOEXEC_CFG_PATH) or memoryAutoExecStore
-	if type(autoRaw) == "string" and autoRaw ~= "" then
-		local ok, decoded = pcall(function()
-			return HttpService:JSONDecode(autoRaw)
-		end)
-		if ok and type(decoded) == "table" and decoded.settings and decoded.settings.AutoLoadConfig then
-			applyConfigPayload(decoded)
-			configStatusLabel.Text = "Статус: автозагрузка применена"
-		end
-	end
-end)
-
-local fovCircle = Instance.new("Frame")
-fovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
-fovCircle.BackgroundTransparency = 1
-fovCircle.Visible = false
-
-local fovStroke = Instance.new("UIStroke")
-fovStroke.Color = Color3.fromRGB(255, 255, 255)
-fovStroke.Thickness = 1.2
-fovStroke.Parent = fovCircle
-
-local fovCorner = Instance.new("UICorner")
-fovCorner.CornerRadius = UDim.new(1, 0)
-fovCorner.Parent = fovCircle
-fovCircle.Parent = screenGui
-
-local function getTargetPart(character)
-	local mode = aimOptions.PartIndex
-	if mode == 1 then
-		return character:FindFirstChild("Head") or character.PrimaryPart or character:FindFirstChild("HumanoidRootPart")
-	elseif mode == 2 then
-		return character:FindFirstChild("HumanoidRootPart") or character.PrimaryPart or character:FindFirstChild("Head")
-	end
+local function getAnchor(obj)
+	if obj:IsA("BasePart") then return obj end
+	if obj:IsA("Model") then return obj:FindFirstChild("HumanoidRootPart") or obj.PrimaryPart or obj:FindFirstChild("Root") or obj:FindFirstChildWhichIsA("BasePart") end
 	return nil
 end
 
-local function getAimBotTarget()
-	if not Camera then return nil end
+local function getHealth(model)
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	if hum then return hum.Health, hum.MaxHealth end
+	local hp = model:GetAttribute("Health") or model:GetAttribute("HP")
+	if type(hp) == "number" then return hp, (model:GetAttribute("MaxHealth") or 100) end
+	return nil, nil
+end
 
-	local nearestPart = nil
-	local shortestDist3D = math.huge
+local function makeSpotSignature(obj, anchor)
+	if not anchor then return tostring(obj) end
+	local p = anchor.Position
+	return string.format("%s_%d_%d_%d", obj.Name, math.floor(p.X / 4), math.floor(p.Y / 4), math.floor(p.Z / 4))
+end
 
-	local myChar = LocalPlayer.Character
-	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
-	if not myRoot then
-		return nil
-	end
+local function classify(obj)
+	if isLocalCharacter(obj) or isExcluded(obj) then return nil end
+	if not (obj:IsA("Model") or obj:IsA("BasePart")) then return nil end
+	if Players:GetPlayerFromCharacter(obj) then return nil end
+	local anchor = getAnchor(obj); if not anchor then return nil end
+	local name = obj.Name
+	local hp = select(1, getHealth(obj))
 
-	local myPosition = myRoot.Position
-	local screenCenter = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+	if hasKeyword(name, worldESPConfig.VendingKeywords) then return "vending", anchor end
+	if hasKeyword(name, worldESPConfig.CorpseKeywords) or (hp ~= nil and hp <= 0 and obj:IsA("Model")) then return "corpses", anchor end
+	if hasKeyword(name, worldESPConfig.ContainerKeywords) then return "containers", anchor end
+	if hasKeyword(name, worldESPConfig.WeaponKeywords) and not hasKeyword(name, { "mag", "ammo" }) then return "weapons", anchor end
+	if hasKeyword(name, worldESPConfig.LootKeywords) then return "loot", anchor end
+	if obj:IsA("Model") and (hp == nil or hp > 0) and (hasKeyword(name, worldESPConfig.BotKeywords) or obj:FindFirstChildOfClass("Humanoid") ~= nil) then return "bots", anchor end
+	return nil
+end
 
-	for _, player in ipairs(Players:GetPlayers()) do
-		if player ~= LocalPlayer and player.Character then
-			local hum = player.Character:FindFirstChildOfClass("Humanoid")
-			local root = player.Character:FindFirstChild("HumanoidRootPart")
-			if hum and hum.Health > 0 and root then
-				local targetPart = getTargetPart(player.Character)
-				if targetPart then
-					local screenPos, onScreen = Camera:WorldToViewportPoint(targetPart.Position)
-					if onScreen then
-						local fovDist = (Vector2.new(screenPos.X, screenPos.Y) - screenCenter).Magnitude
-						if fovDist <= aimOptions.FOV then
-							local dist3D = (myPosition - targetPart.Position).Magnitude
-							if dist3D < shortestDist3D then
-								shortestDist3D = dist3D
-								nearestPart = targetPart
-							end
-						end
-					end
-				end
+local function rebuildCatLists()
+	for k in pairs(catLists) do table.clear(catLists[k]) end
+	for inst, info in pairs(entityIndex) do
+		if inst.Parent then
+			if info.cat == "bots" then
+				local hp = select(1, getHealth(inst))
+				if hp ~= nil and hp <= 0 then info.cat = "corpses" end
 			end
+			table.insert(catLists[info.cat], inst)
+		else
+			entityIndex[inst] = nil
 		end
 	end
-
-	return nearestPart
 end
 
-local function isValidNPC(model)
-	if not model or not model:IsA("Model") then return false end
-	if model == LocalPlayer.Character then return false end
-	if Players:GetPlayerFromCharacter(model) then return false end
+local function registerCandidate(desc)
+	if entityIndex[desc] then return end
+	local cat, anchor = classify(desc)
+	if not cat then return end
+	local sig = makeSpotSignature(desc, anchor)
+	entityIndex[desc] = { cat = cat, anchor = anchor, sig = sig }
+	table.insert(catLists[cat], desc)
 
-	local humanoid = model:FindFirstChildOfClass("Humanoid")
-	local rootPart = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
-
-	if humanoid and rootPart and humanoid.Health > 0 then
-		return true
-	end
-	return false
-end
-
--- Стойкое свечение (Highlight) без сброса при респавне и смене персонажа
-local function createChamsHighlight(name)
-	local hl = Instance.new("Highlight")
-	hl.Name = name
-	hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-	hl.FillTransparency = 0.55
-	hl.OutlineTransparency = 0
-	hl.Enabled = false
-	hl.Parent = highlightsFolder
-	return hl
-end
-
-local function syncHighlightTarget(hl, char, enabled, color)
-	if not hl then return end
-	if not enabled or not char or not char.Parent then
-		hl.Enabled = false
-		if hl.Adornee ~= nil then
-			hl.Adornee = nil
+	if cat == "bots" then
+		knownBotTypes[desc.Name] = true
+		if not activeBotInstances[desc] then
+			activeBotInstances[desc] = desc.Name
+			showBotSpawnToast(desc.Name)
 		end
-		return
+	elseif cat == "containers" then
+		knownBoxTypes[desc.Name] = true
 	end
-	if hl.Adornee ~= char then
-		hl.Adornee = char
-	end
-	hl.FillColor = color
-	hl.OutlineColor = color
-	hl.Enabled = true
 end
 
--- Чистая рамка строго по хитбоксам (без заливки и лишних элементов)
-local function createHitboxFrame(parent)
-	local box = Instance.new("Frame")
-	box.BackgroundTransparency = 1
-	box.BorderSizePixel = 0
-	box.Visible = false
-
-	local stroke = Instance.new("UIStroke")
-	stroke.Thickness = 1.6
-	stroke.Parent = box
-
-	box.Parent = parent
-	return box, stroke
+local function fullScan()
+	table.clear(entityIndex)
+	for _, desc in ipairs(workspace:GetDescendants()) do registerCandidate(desc) end
+	rebuildCatLists()
+	lastFullScan = os.clock()
 end
 
-local function getCharacterHitboxScreenBox(model)
-	if not Camera or not model or not model.Parent then return nil end
+workspace.DescendantAdded:Connect(function(desc)
+	if desc:IsA("Model") or desc:IsA("BasePart") then
+		task.defer(function()
+			if desc.Parent then registerCandidate(desc) end
+		end)
+	end
+end)
 
-	local minX, minY = math.huge, math.huge
-	local maxX, maxY = -math.huge, -math.huge
-	local anyOnScreen = false
+workspace.DescendantRemoving:Connect(function(desc)
+	local info = entityIndex[desc]
+	if info then
+		if info.cat == "containers" and info.sig then
+			hiddenPermanent[info.sig] = nil
+			dwellTimers[info.sig] = nil
+		end
+		entityIndex[desc] = nil
+		activeBotInstances[desc] = nil
+	end
+end)
 
-	for _, child in ipairs(model:GetDescendants()) do
-		if child:IsA("BasePart") and child.Name ~= "HumanoidRootPart" then
-			local cf = child.CFrame
-			local hx = child.Size.X * 0.5
-			local hy = child.Size.Y * 0.5
-			local hz = child.Size.Z * 0.5
-
-			local pts = {
-				cf * Vector3.new(-hx, -hy, -hz),
-				cf * Vector3.new(-hx, -hy, hz),
-				cf * Vector3.new(-hx, hy, -hz),
-				cf * Vector3.new(-hx, hy, hz),
-				cf * Vector3.new(hx, -hy, -hz),
-				cf * Vector3.new(hx, -hy, hz),
-				cf * Vector3.new(hx, hy, -hz),
-				cf * Vector3.new(hx, hy, hz)
-			}
-
-			for _, pt in ipairs(pts) do
-				local sp, onScreen = Camera:WorldToViewportPoint(pt)
-				if sp.Z > 0 then
-					if onScreen then
-						anyOnScreen = true
-					end
-					if sp.X < minX then minX = sp.X end
-					if sp.Y < minY then minY = sp.Y end
-					if sp.X > maxX then maxX = sp.X end
-					if sp.Y > maxY then maxY = sp.Y end
-				end
-			end
+local function getBoundsBox(obj)
+	if not Camera or not obj or not obj.Parent then return nil end
+	local cf, size
+	if obj:IsA("Model") then
+		local ok, c, s = pcall(obj.GetBoundingBox, obj)
+		if not ok then return nil end
+		cf, size = c, s
+	elseif obj:IsA("BasePart") then
+		cf, size = obj.CFrame, obj.Size
+	else return nil end
+	local hx, hy, hz = size.X * 0.5, size.Y * 0.5, size.Z * 0.5
+	local corners = { cf*Vector3.new(-hx,-hy,-hz), cf*Vector3.new(-hx,-hy,hz), cf*Vector3.new(-hx,hy,-hz), cf*Vector3.new(-hx,hy,hz), cf*Vector3.new(hx,-hy,-hz), cf*Vector3.new(hx,-hy,hz), cf*Vector3.new(hx,hy,-hz), cf*Vector3.new(hx,hy,hz) }
+	local minX, minY, maxX, maxY, any = math.huge, math.huge, -math.huge, -math.huge, false
+	for _, pt in ipairs(corners) do
+		local sp, onScreen = Camera:WorldToViewportPoint(pt)
+		if sp.Z > 0 then
+			if onScreen then any = true end
+			minX = math.min(minX, sp.X); minY = math.min(minY, sp.Y); maxX = math.max(maxX, sp.X); maxY = math.max(maxY, sp.Y)
 		end
 	end
-
-	if not anyOnScreen or maxX <= minX or maxY <= minY then
-		return nil
-	end
-
+	if not any or maxX <= minX or maxY <= minY then return nil end
 	return Vector2.new(minX, minY), Vector2.new(maxX, maxY)
 end
 
-local espCache = {}
-local npcEspCache = {}
-
-local function getPlayerESP(player)
-	if espCache[player] then return espCache[player] end
-	local data = {}
-	data.tracer = Instance.new("Frame")
-	data.tracer.BorderSizePixel = 0
-	data.tracer.AnchorPoint = Vector2.new(0.5, 0.5)
-	data.tracer.Visible = false
-	data.tracer.Parent = screenGui
-
-	data.label = Instance.new("TextLabel")
-	data.label.BackgroundTransparency = 1
-	data.label.TextStrokeTransparency = 0
-	data.label.TextSize = 13
-	data.label.Font = Enum.Font.GothamBold
-	data.label.Visible = false
-	data.label.Parent = screenGui
-
-	data.modLabel = Instance.new("TextLabel")
-	data.modLabel.BackgroundTransparency = 1
-	data.modLabel.TextStrokeTransparency = 0
-	data.modLabel.TextSize = 14
-	data.modLabel.Font = Enum.Font.GothamBlack
-	data.modLabel.Text = "MOD"
-	data.modLabel.Visible = false
-	data.modLabel.Parent = screenGui
-
-	data.box, data.boxStroke = createHitboxFrame(screenGui)
-	data.highlight = createChamsHighlight("PD_Player_" .. player.UserId)
-
-	espCache[player] = data
-	return data
+local espCache, highlightBudget = {}, 0
+local function getESP(key)
+	if espCache[key] then return espCache[key] end
+	local d = {}
+	d.tracer = Instance.new("Frame"); d.tracer.BorderSizePixel = 0; d.tracer.AnchorPoint = Vector2.new(0.5, 0.5); d.tracer.Visible = false; d.tracer.Parent = screenGui
+	d.label = Instance.new("TextLabel"); d.label.BackgroundTransparency = 1; d.label.TextStrokeTransparency = 0; d.label.TextSize = 12; d.label.Font = Enum.Font.GothamBold; d.label.Visible = false; d.label.Parent = screenGui
+	d.box = Instance.new("Frame"); d.box.BackgroundTransparency = 1; d.box.BorderSizePixel = 0; d.box.Visible = false; d.box.Parent = screenGui
+	local st = Instance.new("UIStroke"); st.Thickness = 1.5; st.Parent = d.box; d.boxStroke = st
+	local hl = Instance.new("Highlight"); hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop; hl.FillTransparency = 0.55; hl.OutlineTransparency = 0; hl.Enabled = false; hl.Parent = highlightsFolder; d.highlight = hl
+	espCache[key] = d; return d
 end
 
-local function getNPCESP(npcModel)
-	if npcEspCache[npcModel] then return npcEspCache[npcModel] end
-	local data = {}
-	data.tracer = Instance.new("Frame")
-	data.tracer.BorderSizePixel = 0
-	data.tracer.AnchorPoint = Vector2.new(0.5, 0.5)
-	data.tracer.Visible = false
-	data.tracer.Parent = screenGui
-
-	data.label = Instance.new("TextLabel")
-	data.label.BackgroundTransparency = 1
-	data.label.TextStrokeTransparency = 0
-	data.label.TextSize = 13
-	data.label.Font = Enum.Font.GothamBold
-	data.label.Visible = false
-	data.label.Parent = screenGui
-
-	data.modLabel = Instance.new("TextLabel")
-	data.modLabel.BackgroundTransparency = 1
-	data.modLabel.TextStrokeTransparency = 0
-	data.modLabel.TextSize = 14
-	data.modLabel.Font = Enum.Font.GothamBlack
-	data.modLabel.Text = "MOD"
-	data.modLabel.Visible = false
-	data.modLabel.Parent = screenGui
-
-	data.box, data.boxStroke = createHitboxFrame(screenGui)
-	data.highlight = createChamsHighlight("PD_NPC_" .. tostring(npcModel))
-
-	npcEspCache[npcModel] = data
-	return data
+local function destroyESP(d)
+	if not d then return end
+	d.tracer.Visible = false; d.label.Visible = false; d.box.Visible = false
+	if d.highlight then d.highlight.Enabled = false; d.highlight.Adornee = nil; d.highlight:Destroy() end
+	d.tracer:Destroy(); d.label:Destroy(); d.box:Destroy()
 end
 
-local function destroyESPData(data)
-	if not data then return end
-	if data.tracer then data.tracer:Destroy() end
-	if data.label then data.label:Destroy() end
-	if data.modLabel then data.modLabel:Destroy() end
-	if data.box then data.box:Destroy() end
-	if data.highlight then data.highlight:Destroy() end
-end
+local function renderEntity(key, obj, prefix, color, showMod, minDist, maxDist, hpText, hideWhenAimed)
+	if isLocalCharacter(obj) or isExcluded(obj) then return end
+	local anchor = getAnchor(obj); if not anchor or not obj.Parent then return end
+	local dist = (Camera.CFrame.Position - anchor.Position).Magnitude
+	if dist < minDist or dist > maxDist then return end
 
-Players.PlayerRemoving:Connect(function(player)
-	if espCache[player] then
-		destroyESPData(espCache[player])
-		espCache[player] = nil
+	local topLeft, bottomRight = getBoundsBox(obj)
+	if hideWhenAimed and topLeft and bottomRight then
+		local center = Vector2.new(Camera.ViewportSize.X * 0.5, Camera.ViewportSize.Y * 0.5)
+		if center.X >= topLeft.X - 6 and center.X <= bottomRight.X + 6 and center.Y >= topLeft.Y - 6 and center.Y <= bottomRight.Y + 6 then
+			if espCache[key] then destroyESP(espCache[key]); espCache[key] = nil end
+			return
+		end
 	end
-end)
 
-local function hideData(data)
-	if data.tracer then data.tracer.Visible = false end
-	if data.label then data.label.Visible = false end
-	if data.modLabel then data.modLabel.Visible = false end
-	if data.box then data.box.Visible = false end
-	if data.highlight then
-		data.highlight.Enabled = false
-		data.highlight.Adornee = nil
+	local d = getESP(key)
+	local rootPos, onScreen = Camera:WorldToViewportPoint(anchor.Position)
+	local isInvis = showMod and settings.AdminCheck and obj:IsA("Model") and isCharacterInvisible(obj)
+	local activeColor = isInvis and getRainbowColor(dist * 0.01) or color
+
+	if settings.Chams and obj:IsA("Model") and onScreen and highlightBudget < worldESPConfig.MaxHighlights then
+		highlightBudget += 1; d.highlight.Adornee = obj; d.highlight.FillColor = activeColor; d.highlight.OutlineColor = activeColor; d.highlight.Enabled = true
+	else
+		d.highlight.Enabled = false; d.highlight.Adornee = nil
 	end
+
+	d.boxStroke.Color = activeColor
+	if settings.ESP and topLeft and bottomRight then
+		d.box.Position = UDim2.new(0, topLeft.X, 0, topLeft.Y); d.box.Size = UDim2.new(0, math.max(4, bottomRight.X - topLeft.X), 0, math.max(4, bottomRight.Y - topLeft.Y)); d.box.Visible = true
+	else d.box.Visible = false end
+
+	if onScreen and (settings.Tracers or settings.Names or settings.Distance) then
+		if settings.Tracers then
+			local bottom = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y); local target = Vector2.new(rootPos.X, rootPos.Y); local dir = target - bottom
+			d.tracer.BackgroundColor3 = activeColor; d.tracer.Position = UDim2.new(0, (bottom.X + target.X) * 0.5, 0, (bottom.Y + target.Y) * 0.5); d.tracer.Size = UDim2.new(0, dir.Magnitude, 0, 1.5); d.tracer.Rotation = math.deg(math.atan2(dir.Y, dir.X)); d.tracer.Visible = true
+		else d.tracer.Visible = false end
+		if settings.Names or settings.Distance then
+			local txt = ""
+			if settings.Names then
+				local tag = (prefix and prefix ~= "") and ("[" .. prefix .. "] ") or ""
+				txt = (isInvis and "[MOD] " or "") .. tag .. obj.Name .. (hpText or "")
+			end
+			if settings.Distance then txt = (txt ~= "" and txt .. "\n" or "") .. "[" .. math.floor(dist) .. "m]" end
+			local cx = topLeft and ((topLeft.X + bottomRight.X) * 0.5) or rootPos.X; local ty = topLeft and (topLeft.Y - 28) or (rootPos.Y - 36)
+			d.label.TextColor3 = activeColor; d.label.Text = txt; d.label.Position = UDim2.new(0, cx - 95, 0, ty); d.label.Size = UDim2.new(0, 190, 0, 28); d.label.Visible = true
+		else d.label.Visible = false end
+	else d.tracer.Visible = false; d.label.Visible = false end
 end
 
-local isUnloaded = false
-local renderConnection
-
+local isUnloaded, renderConnection = false, nil
 quitBtn.MouseButton1Click:Connect(function()
-	if isUnloaded then return end
-	isUnloaded = true
-	stopBinding()
-
-	if settings.NoFog then
-		applyNoFog(false)
-	end
-	if settings.FullBright then
-		applyFullBright(false)
-	end
-
-	if renderConnection then
-		renderConnection:Disconnect()
-		renderConnection = nil
-	end
-
-	for player, data in pairs(espCache) do
-		destroyESPData(data)
-		espCache[player] = nil
-	end
-
-	for npc, data in pairs(npcEspCache) do
-		destroyESPData(data)
-		npcEspCache[npc] = nil
-	end
-
-	if highlightsFolder then
-		highlightsFolder:Destroy()
-	end
-
-	if boomboxSound then
-		boomboxSound:Stop()
-		boomboxSound:Destroy()
-	end
-
-	if screenGui then
-		screenGui:Destroy()
-	end
+	if isUnloaded then return end; isUnloaded = true; stopBinding(); closeDropdown()
+	if settings.NoFog then applyNoFog(false) end; if settings.FullBright then applyFullBright(false) end
+	if renderConnection then renderConnection:Disconnect() end
+	for _, d in pairs(espCache) do destroyESP(d) end; table.clear(espCache)
+	highlightsFolder:Destroy(); boomboxSound:Stop(); boomboxSound:Destroy(); botSpawnSound:Destroy(); screenGui:Destroy()
 end)
 
+fullScan()
 renderConnection = RunService.RenderStepped:Connect(function(dt)
 	if isUnloaded or not Camera then return end
-
-	local baseESPColor = getESPColor()
-
-	if settings.NoFog then
-		applyNoFog(true)
+	updateDropdownPosition()
+	if os.clock() - lastFullScan >= worldESPConfig.FallbackRescanInterval then
+		rebuildCatLists()
+		lastFullScan = os.clock()
 	end
 
-	if settings.FullBright then
-		applyFullBright(true)
-	end
-
-	if settings.DrawFOV then
-		fovCircle.Visible = true
-		fovCircle.Size = UDim2.new(0, aimOptions.FOV * 2, 0, aimOptions.FOV * 2)
-		fovCircle.Position = UDim2.new(0.5, 0, 0.5, 0)
-	else
-		fovCircle.Visible = false
-	end
-
-	if settings.AimBot and isAiming then
-		local targetPart = getAimBotTarget()
-		if targetPart then
-			local targetCFrame = CFrame.new(Camera.CFrame.Position, targetPart.Position)
-			local alpha = math.clamp(1 / math.max(1, aimOptions.Smoothness), 0.05, 1)
-			Camera.CFrame = Camera.CFrame:Lerp(targetCFrame, alpha)
-		end
-	end
-
-	-- 1. Отрисовка ESP и Свечения для Игроков
-	for idx, player in ipairs(Players:GetPlayers()) do
-		if player == LocalPlayer then continue end
-
-		local data = getPlayerESP(player)
-		local char = player.Character
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		local rootPart = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
-
-		if not char or not hum or hum.Health <= 0 or not rootPart then
-			hideData(data)
-			continue
-		end
-
-		local isInvis = settings.AdminCheck and isCharacterInvisible(char)
-		local activeColor = isInvis and getRainbowColor(idx * 0.17) or baseESPColor
-
-		syncHighlightTarget(data.highlight, char, settings.Chams, activeColor)
-
-		data.tracer.BackgroundColor3 = activeColor
-		data.label.TextColor3 = activeColor
-		data.boxStroke.Color = activeColor
-
-		local topLeft, bottomRight = getCharacterHitboxScreenBox(char)
-		local rootPos, onScreen = Camera:WorldToViewportPoint(rootPart.Position)
-
-		if settings.ESP and topLeft and bottomRight then
-			data.box.Position = UDim2.new(0, topLeft.X, 0, topLeft.Y)
-			data.box.Size = UDim2.new(0, bottomRight.X - topLeft.X, 0, bottomRight.Y - topLeft.Y)
-			data.box.Visible = true
-		else
-			data.box.Visible = false
-		end
-
-		if isInvis and onScreen then
-			local modColor = getRainbowColor(idx * 0.25)
-			local modX = topLeft and ((topLeft.X + bottomRight.X) * 0.5 - 35) or (rootPos.X - 35)
-			local modY = topLeft and (topLeft.Y - 46) or (rootPos.Y - 56)
-			data.modLabel.TextColor3 = modColor
-			data.modLabel.Position = UDim2.new(0, modX, 0, modY)
-			data.modLabel.Size = UDim2.new(0, 70, 0, 18)
-			data.modLabel.Visible = true
-		else
-			data.modLabel.Visible = false
-		end
-
-		if (settings.Tracers or settings.Names or settings.Distance) and onScreen then
-			local distance = math.floor((Camera.CFrame.Position - rootPart.Position).Magnitude)
-
-			if settings.Tracers then
-				local screenBottom = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
-				local targetPos = Vector2.new(rootPos.X, rootPos.Y)
-				local dir = targetPos - screenBottom
-				local center = (screenBottom + targetPos) / 2
-
-				data.tracer.Position = UDim2.new(0, center.X, 0, center.Y)
-				data.tracer.Size = UDim2.new(0, dir.Magnitude, 0, 1.5)
-				data.tracer.Rotation = math.deg(math.atan2(dir.Y, dir.X))
-				data.tracer.Visible = true
-			else
-				data.tracer.Visible = false
+	local myPos = Camera.CFrame.Position
+	for _, cnt in ipairs(catLists.containers) do
+		if not cnt.Parent then continue end
+		local info = entityIndex[cnt]
+		local sig = (info and info.sig) or tostring(cnt)
+		local anchor = getAnchor(cnt)
+		if anchor and (myPos - anchor.Position).Magnitude <= worldESPConfig.BoxDwellRadius then
+			dwellTimers[sig] = (dwellTimers[sig] or 0) + dt
+			if dwellTimers[sig] >= worldESPConfig.DwellHideSeconds then
+				hiddenPermanent[sig] = true
 			end
-
-			if settings.Names or settings.Distance then
-				local text = ""
-				if settings.Names then text = player.Name end
-				if settings.Distance then
-					if text ~= "" then text = text .. "\n" end
-					text = text .. "[" .. distance .. "m]"
-				end
-				local labelX = topLeft and ((topLeft.X + bottomRight.X) * 0.5 - 55) or (rootPos.X - 55)
-				local labelY = topLeft and (topLeft.Y - 26) or (rootPos.Y - 35)
-				data.label.Text = text
-				data.label.Position = UDim2.new(0, labelX, 0, labelY)
-				data.label.Size = UDim2.new(0, 110, 0, 24)
-				data.label.Visible = true
-			else
-				data.label.Visible = false
-			end
-		else
-			data.tracer.Visible = false
-			data.label.Visible = false
 		end
 	end
 
-	-- 2. Отрисовка ESP и Свечения для Ботов и Боссов
+	highlightBudget = 0; local activeKeys = {}
+	if settings.NoFog then applyNoFog(true) end; if settings.FullBright then applyFullBright(true) end
+	fovCircle.Visible = settings.DrawFOV
+	if settings.DrawFOV then fovCircle.Size = UDim2.new(0, aimOptions.FOV * 2, 0, aimOptions.FOV * 2); fovCircle.Position = UDim2.new(0.5, 0, 0.5, 0) end
+
+	local pColor = getPaletteColor(settings.PlayerColorIndex)
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr == LocalPlayer or not plr.Character then continue end
+		activeKeys[plr] = true; renderEntity(plr, plr.Character, "", pColor, true, worldESPConfig.MinPlayerHideDist, 5000, nil, false)
+	end
+
 	if settings.MobESP then
-		for idx, obj in ipairs(workspace:GetChildren()) do
-			if isValidNPC(obj) then
-				local npcData = getNPCESP(obj)
-				local rootPart = obj:FindFirstChild("HumanoidRootPart") or obj.PrimaryPart
-				local isInvis = settings.AdminCheck and isCharacterInvisible(obj)
-				local npcColor = isInvis and getRainbowColor(idx * 0.21) or Color3.fromRGB(255, 165, 45)
-
-				syncHighlightTarget(npcData.highlight, obj, settings.Chams, npcColor)
-
-				npcData.tracer.BackgroundColor3 = npcColor
-				npcData.label.TextColor3 = npcColor
-				npcData.boxStroke.Color = npcColor
-
-				local topLeft, bottomRight = getCharacterHitboxScreenBox(obj)
-				local rootPos, onScreen = Camera:WorldToViewportPoint(rootPart.Position)
-
-				if settings.ESP and topLeft and bottomRight then
-					npcData.box.Position = UDim2.new(0, topLeft.X, 0, topLeft.Y)
-					npcData.box.Size = UDim2.new(0, bottomRight.X - topLeft.X, 0, bottomRight.Y - topLeft.Y)
-					npcData.box.Visible = true
-				else
-					npcData.box.Visible = false
-				end
-
-				if isInvis and onScreen then
-					local modColor = getRainbowColor(idx * 0.3)
-					local modX = topLeft and ((topLeft.X + bottomRight.X) * 0.5 - 35) or (rootPos.X - 35)
-					local modY = topLeft and (topLeft.Y - 46) or (rootPos.Y - 56)
-					npcData.modLabel.TextColor3 = modColor
-					npcData.modLabel.Position = UDim2.new(0, modX, 0, modY)
-					npcData.modLabel.Size = UDim2.new(0, 70, 0, 18)
-					npcData.modLabel.Visible = true
-				else
-					npcData.modLabel.Visible = false
-				end
-
-				if (settings.Tracers or settings.Names or settings.Distance) and onScreen then
-					local distance = math.floor((Camera.CFrame.Position - rootPart.Position).Magnitude)
-
-					if settings.Tracers then
-						local screenBottom = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
-						local targetPos = Vector2.new(rootPos.X, rootPos.Y)
-						local dir = targetPos - screenBottom
-						local center = (screenBottom + targetPos) / 2
-
-						npcData.tracer.Position = UDim2.new(0, center.X, 0, center.Y)
-						npcData.tracer.Size = UDim2.new(0, dir.Magnitude, 0, 1.5)
-						npcData.tracer.Rotation = math.deg(math.atan2(dir.Y, dir.X))
-						npcData.tracer.Visible = true
-					else
-						npcData.tracer.Visible = false
-					end
-
-					if settings.Names or settings.Distance then
-						local text = "[BOT] " .. obj.Name
-						if settings.Distance then
-							text = text .. "\n[" .. distance .. "m]"
-						end
-						local labelX = topLeft and ((topLeft.X + bottomRight.X) * 0.5 - 55) or (rootPos.X - 55)
-						local labelY = topLeft and (topLeft.Y - 26) or (rootPos.Y - 35)
-						npcData.label.Text = text
-						npcData.label.Position = UDim2.new(0, labelX, 0, labelY)
-						npcData.label.Size = UDim2.new(0, 110, 0, 24)
-						npcData.label.Visible = true
-					else
-						npcData.label.Visible = false
-					end
-				else
-					npcData.tracer.Visible = false
-					npcData.label.Visible = false
-				end
-			end
-		end
-	else
-		for _, npcData in pairs(npcEspCache) do
-			hideData(npcData)
+		local bColor = getPaletteColor(settings.BotColorIndex)
+		for _, bot in ipairs(catLists.bots) do
+			if not bot.Parent then continue end
+			local hp, maxHp = getHealth(bot)
+			if hp ~= nil and hp <= 0 then continue end
+			local show = botShowFilter[bot.Name]; if show == nil then show = botNotifyConfig.ShowAllByDefault end
+			if not show then continue end
+			activeKeys[bot] = true
+			renderEntity(bot, bot, "BOT", bColor, false, worldESPConfig.MinBotHideDist, worldESPConfig.MaxBotDist, (hp and maxHp) and (" (" .. math.floor(hp) .. "/" .. math.floor(maxHp) .. ")") or "", false)
 		end
 	end
+
+	if settings.LootESP then
+		local lColor = getPaletteColor(settings.LootColorIndex)
+		for _, it in ipairs(catLists.loot) do if it.Parent then activeKeys[it] = true; renderEntity(it, it, "LOOT", lColor, false, worldESPConfig.MinPlayerHideDist, worldESPConfig.MaxWorldDist, nil, false) end end
+	end
+	if settings.WeaponESP then
+		local wColor = getPaletteColor(settings.WeaponColorIndex)
+		for _, wp in ipairs(catLists.weapons) do if wp.Parent then activeKeys[wp] = true; renderEntity(wp, wp, "GUN", wColor, false, worldESPConfig.MinPlayerHideDist, worldESPConfig.MaxWorldDist, nil, false) end end
+	end
+
+	if settings.CorpseESP then
+		local cColor = getPaletteColor(settings.CorpseColorIndex)
+		for _, cp in ipairs(catLists.corpses) do
+			if not cp.Parent then continue end
+			local info = entityIndex[cp]
+			local sig = (info and info.sig) or tostring(cp)
+			if hiddenPermanent[sig] then continue end
+			local anchor = getAnchor(cp)
+			if anchor and (myPos - anchor.Position).Magnitude <= worldESPConfig.CorpseDwellRadius then
+				dwellTimers[sig] = (dwellTimers[sig] or 0) + dt
+				if dwellTimers[sig] >= worldESPConfig.DwellHideSeconds then
+					hiddenPermanent[sig] = true
+					continue
+				end
+			end
+			activeKeys[cp] = true; renderEntity(cp, cp, "CORPSE", cColor, false, worldESPConfig.MinPlayerHideDist, worldESPConfig.MaxWorldDist, nil, false)
+		end
+	end
+
+	if settings.ContainerESP then
+		local cntColor = getPaletteColor(settings.ContainerColorIndex)
+		for _, cnt in ipairs(catLists.containers) do
+			if not cnt.Parent then continue end
+			local showBox = boxShowFilter[cnt.Name]; if showBox == nil then showBox = boxShowAllByDefault end
+			if not showBox then continue end
+			local info = entityIndex[cnt]
+			local sig = (info and info.sig) or tostring(cnt)
+			if hiddenPermanent[sig] then continue end
+			activeKeys[cnt] = true; renderEntity(cnt, cnt, "BOX", cntColor, false, worldESPConfig.MinPlayerHideDist, worldESPConfig.MaxWorldDist, nil, true)
+		end
+	end
+
+	if settings.VendingESP then
+		local vColor = getPaletteColor(settings.VendingColorIndex)
+		for _, vnd in ipairs(catLists.vending) do if vnd.Parent then activeKeys[vnd] = true; renderEntity(vnd, vnd, "VEND", vColor, false, worldESPConfig.MinPlayerHideDist, worldESPConfig.MaxWorldDist, nil, false) end end
+	end
+
+	for key, d in pairs(espCache) do if not activeKeys[key] then destroyESP(d); espCache[key] = nil end end
 end)
