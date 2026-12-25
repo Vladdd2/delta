@@ -54,6 +54,7 @@ local settings = {
 	Tracers = false,
 	Names = false,
 	Distance = false,
+	HP = false,
 	AimBot = false,
 	BotAim = true,
 	DrawFOV = false,
@@ -150,6 +151,7 @@ local binds = {
 	Tracers = Enum.KeyCode.T,
 	Names = Enum.KeyCode.N,
 	Distance = Enum.KeyCode.Y,
+	HP = Enum.KeyCode.H,
 	AimBot = Enum.KeyCode.P,
 	MobESP = Enum.KeyCode.J,
 	Menu = Enum.KeyCode.RightShift
@@ -628,7 +630,7 @@ local function createTabButton(name, text, xPos, width)
 	local content = Instance.new("ScrollingFrame")
 	content.Size = UDim2.new(1, -16, 1, -112); content.Position = UDim2.new(0, 8, 0, 76)
 	content.BackgroundTransparency = 1; content.BorderSizePixel = 0
-	content.CanvasSize = UDim2.new(0, 0, 0, 680); content.ScrollBarThickness = 4
+	content.CanvasSize = UDim2.new(0, 0, 0, 720); content.ScrollBarThickness = 4
 	content.ScrollBarImageColor3 = Color3.fromRGB(85, 95, 120)
 	content.Visible = (name == currentTab); content.Parent = frame
 
@@ -756,22 +758,23 @@ createToggle(visualTab, "AdminCheck", "Админ чек (MOD)", 80)
 createToggle(visualTab, "Tracers", "Трейсеры", 118)
 createToggle(visualTab, "Names", "Никнеймы", 156)
 createToggle(visualTab, "Distance", "Дистанция", 194)
-createToggle(visualTab, "MobESP", "ВХ на Ботов", 232)
-createToggle(visualTab, "BotSpawnNotify", "Уведомления о спавне", 270)
-createToggle(visualTab, "LongKillMeme", "Мем за дальний килл", 308)
+createToggle(visualTab, "HP", "ХП игроков", 232)
+createToggle(visualTab, "MobESP", "ВХ на Ботов", 270)
+createToggle(visualTab, "BotSpawnNotify", "Уведомления о спавне", 308)
+createToggle(visualTab, "LongKillMeme", "Мем за дальний килл", 346)
 
-local memeDistSlider = createSlider(visualTab, "Дистанция мема (м)", 346, 50, 800, worldESPConfig.MemeKillDistance, function(v)
+local memeDistSlider = createSlider(visualTab, "Дистанция мема (м)", 384, 50, 800, worldESPConfig.MemeKillDistance, function(v)
 	worldESPConfig.MemeKillDistance = v
 end)
 
 local showBotsBtn = Instance.new("TextButton")
-showBotsBtn.Size = UDim2.new(1, 0, 0, 32); showBotsBtn.Position = UDim2.new(0, 0, 0, 400)
+showBotsBtn.Size = UDim2.new(1, 0, 0, 32); showBotsBtn.Position = UDim2.new(0, 0, 0, 438)
 showBotsBtn.BackgroundColor3 = Color3.fromRGB(38, 44, 62); showBotsBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 showBotsBtn.Font = Enum.Font.GothamBold; showBotsBtn.TextSize = 11; showBotsBtn.Text = "Фильтр показа ботов ▾"
 Instance.new("UICorner", showBotsBtn).CornerRadius = UDim.new(0, 8); showBotsBtn.Parent = visualTab
 
 local notifyBotsBtn = Instance.new("TextButton")
-notifyBotsBtn.Size = UDim2.new(1, 0, 0, 32); notifyBotsBtn.Position = UDim2.new(0, 0, 0, 438)
+notifyBotsBtn.Size = UDim2.new(1, 0, 0, 32); notifyBotsBtn.Position = UDim2.new(0, 0, 0, 476)
 notifyBotsBtn.BackgroundColor3 = Color3.fromRGB(38, 44, 62); notifyBotsBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 notifyBotsBtn.Font = Enum.Font.GothamBold; notifyBotsBtn.TextSize = 11; notifyBotsBtn.Text = "Уведомлять о ботах ▾"
 Instance.new("UICorner", notifyBotsBtn).CornerRadius = UDim.new(0, 8); notifyBotsBtn.Parent = visualTab
@@ -811,7 +814,7 @@ local colorTargets = {
 local selectedColorTarget = 1
 
 local paletteCard = Instance.new("Frame")
-paletteCard.Size = UDim2.new(1, 0, 0, 134); paletteCard.Position = UDim2.new(0, 0, 0, 476)
+paletteCard.Size = UDim2.new(1, 0, 0, 134); paletteCard.Position = UDim2.new(0, 0, 0, 514)
 paletteCard.BackgroundColor3 = Color3.fromRGB(30, 32, 41); paletteCard.Parent = visualTab
 Instance.new("UICorner", paletteCard).CornerRadius = UDim.new(0, 8)
 local paletteStroke = Instance.new("UIStroke"); paletteStroke.Thickness = 1.4; paletteStroke.Parent = paletteCard
@@ -857,7 +860,7 @@ for i, item in ipairs(paletteColors) do
 end
 refreshPaletteUI()
 
-local shiftSlider = createSlider(visualTab, "Сдвиг оттенка", 618, 0, 360, settings.ESPColorShift, function(v)
+local shiftSlider = createSlider(visualTab, "Сдвиг оттенка", 656, 0, 360, settings.ESPColorShift, function(v)
 	settings.ESPColorShift = v; refreshPaletteUI()
 end)
 
@@ -959,7 +962,7 @@ cfgSlotBtn.MouseButton1Click:Connect(function()
 	end, false)
 end)
 
-local bindOrder = { "ESP", "Chams", "AdminCheck", "Tracers", "Names", "Distance", "AimBot", "MobESP", "Menu" }
+local bindOrder = { "ESP", "Chams", "AdminCheck", "Tracers", "Names", "Distance", "HP", "AimBot", "MobESP", "Menu" }
 
 local function buildFullPayload()
 	local serBinds = {}
@@ -1359,20 +1362,22 @@ local function renderEntity(key, obj, prefix, color, showMod, minDist, maxDist, 
 		d.box.Position = UDim2.new(0, topLeft.X, 0, topLeft.Y); d.box.Size = UDim2.new(0, math.max(4, bottomRight.X - topLeft.X), 0, math.max(4, bottomRight.Y - topLeft.Y)); d.box.Visible = true
 	else d.box.Visible = false end
 
-	if onScreen and (settings.Tracers or settings.Names or settings.Distance) then
+	if onScreen and (settings.Tracers or settings.Names or settings.Distance or (showMod and settings.HP)) then
 		if settings.Tracers then
 			local bottom = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y); local target = Vector2.new(rootPos.X, rootPos.Y); local dir = target - bottom
 			d.tracer.BackgroundColor3 = activeColor; d.tracer.Position = UDim2.new(0, (bottom.X + target.X) * 0.5, 0, (bottom.Y + target.Y) * 0.5); d.tracer.Size = UDim2.new(0, dir.Magnitude, 0, 1.5); d.tracer.Rotation = math.deg(math.atan2(dir.Y, dir.X)); d.tracer.Visible = true
 		else d.tracer.Visible = false end
-		if settings.Names or settings.Distance then
+		if settings.Names or settings.Distance or (showMod and settings.HP) then
 			local txt = ""
 			if settings.Names then
 				local tag = (prefix and prefix ~= "") and ("[" .. prefix .. "] ") or ""
 				txt = (isInvis and "[MOD] " or "") .. tag .. obj.Name .. (hpText or "")
+			elseif showMod and settings.HP and hpText then
+				txt = string.gsub(hpText, "^%s+", "")
 			end
 			if settings.Distance then txt = (txt ~= "" and txt .. "\n" or "") .. "[" .. math.floor(dist) .. "m]" end
-			local cx = topLeft and ((topLeft.X + bottomRight.X) * 0.5) or rootPos.X; local ty = topLeft and (topLeft.Y - 28) or (rootPos.Y - 36)
-			d.label.TextColor3 = activeColor; d.label.Text = txt; d.label.Position = UDim2.new(0, cx - 95, 0, ty); d.label.Size = UDim2.new(0, 190, 0, 28); d.label.Visible = true
+			local cx = topLeft and ((topLeft.X + bottomRight.X) * 0.5) or rootPos.X; local ty = topLeft and (topLeft.Y - 40) or (rootPos.Y - 46)
+			d.label.TextColor3 = activeColor; d.label.Text = txt; d.label.Position = UDim2.new(0, cx - 105, 0, ty); d.label.Size = UDim2.new(0, 210, 0, 40); d.label.Visible = true
 		else d.label.Visible = false end
 	else d.tracer.Visible = false; d.label.Visible = false end
 end
@@ -1425,7 +1430,10 @@ renderConnection = RunService.RenderStepped:Connect(function(dt)
 			continue
 		end
 		activeKeys[plr] = true
-		renderEntity(plr, char, "", pColor, true, worldESPConfig.MinPlayerHideDist, 5000, nil, false)
+		local hpVal = math.max(0, math.floor(hum.Health))
+		local maxHpVal = math.max(1, math.floor(hum.MaxHealth))
+		local playerHpText = settings.HP and (" [" .. hpVal .. "/" .. maxHpVal .. " HP]") or nil
+		renderEntity(plr, char, "", pColor, true, worldESPConfig.MinPlayerHideDist, 5000, playerHpText, false)
 	end
 
 	if settings.MobESP then
@@ -1489,3 +1497,4 @@ renderConnection = RunService.RenderStepped:Connect(function(dt)
 
 	for key, d in pairs(espCache) do if not activeKeys[key] then destroyESP(d); espCache[key] = nil end end
 end)
+```[cite: 1]
